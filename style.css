@@ -86,6 +86,31 @@ h1, h2 { margin-top: 0; }
   background: #1d3b5c;
 }
 
+#hamburger-menu .menu-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-weight: 500;
+  font-size: 0.9rem;
+  cursor: pointer;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+#hamburger-menu .menu-option:hover {
+  background: #1d3b5c;
+}
+
+#hamburger-menu .menu-option input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 #status {
   background: var(--panel);
   padding: 12px 18px;

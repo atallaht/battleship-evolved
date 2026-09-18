@@ -738,7 +738,16 @@ async function handleEnemyClick(x, y) {
   });
   if (!res.ok) return;
   const data = await res.json();
+  await paceComputerTurn();
   applyState(data.game);
+}
+
+async function paceComputerTurn() {
+  // Solo vs computer: add a short "thinking" beat so the computer's instant
+  // move doesn't feel mechanical. Debug mode keeps the computer instant.
+  if (GAME_MODE !== 'solo' || DEBUG_MODE) return;
+  statusEl.textContent = 'Computer is thinking…';
+  await new Promise((r) => setTimeout(r, 800 + Math.random() * 500));
 }
 
 async function executeTargetMode(dirName) {
@@ -753,6 +762,7 @@ async function executeTargetMode(dirName) {
   });
   if (!res.ok) return;
   const data = await res.json();
+  await paceComputerTurn();
   applyState(data.game);
 }
 
