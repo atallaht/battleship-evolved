@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>🚢 Battleship: Evolved</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <header id="top-bar">
@@ -22,17 +22,16 @@
     </div>
   </header>
 
-  <div id="status">Place your fleet. Each ship has one unique ability.</div>
+  <div id="status">Place your fleet. Tap or click a ship to rotate, drag to place.</div>
 
   <div id="setup">
     <div id="setup-left">
       <div id="fleet-panel" class="setup-panel">
         <h2>Your Fleet</h2>
-        <p>Click a ship, then click your board to place. Click a placed ship on the board or in the dock to move it.</p>
+        <p>Drag a ship from the yard to your board. Tap or click any ship to rotate it. Drag a placed ship to move it, or back to the yard to return it.</p>
         <div id="dock"></div>
         <div id="ship-info"></div>
         <div class="setup-actions">
-          <button id="rotate-btn">Rotate: Horizontal</button>
           <button id="random-btn">Random Layout</button>
           <button id="reset-btn">Reset Board</button>
           <button id="start-btn" disabled>Start Game</button>
@@ -138,7 +137,7 @@
         <ul>
           <li><strong>No touching:</strong> Ships may never touch — not edge-to-edge, not even corner-to-corner. Keep clear water between every hull.</li>
           <li><strong>Straight lines only:</strong> Each ship lies horizontally or vertically. No diagonals, no bends.</li>
-          <li><strong>Click to place:</strong> Pick a ship from the dock, then click a cell on your board. Click a placed ship to lift and reposition it. Use <em>Rotate</em> to flip its heading, or <em>Random Layout</em> to let fate scatter your fleet.</li>
+          <li><strong>Drag to place:</strong> Drag a ship from the yard onto your board. Tap or click a ship in the yard or on the board to rotate it. Drag a placed ship to move it, or drag it back to the yard to return it. Use <em>Random Layout</em> to let fate scatter your fleet.</li>
         </ul>
 
         <h3>The Rhythm of War</h3>
@@ -202,6 +201,6 @@
 
   <div id="toast" class="hidden"></div>
 
-  <script src="game.js?v=5"></script>
+  <script src="game.js?v=6"></script>
 </body>
 </html>

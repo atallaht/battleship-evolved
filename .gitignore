@@ -9,3 +9,4 @@ __pycache__/
 qa_findings.txt
 qa_play.py
 send_findings.py
+smoke_test.py

@@ -18,9 +18,17 @@ let enemyBoard = createEmptyBoard();
 let playerIntel = new Map();
 let enemyIntel = new Map();
 
-let selectedShip = null;
-let selectedOrientation = 'horizontal';
-let movingShip = null;
+let dragState = null;
+let dockOrientations = {};
+
+const SHIP_TYPES = [
+  { name: 'Carrier', size: 5 },
+  { name: 'Battleship', size: 4 },
+  { name: 'Cruiser', size: 3 },
+  { name: 'Submarine', size: 3 },
+  { name: 'Destroyer', size: 2 },
+];
+
 let gameStarted = false;
 let playerTurn = false;
 let actionMode = 'basic';
@@ -45,7 +53,6 @@ const dockEl = document.getElementById('dock');
 const statusEl = document.getElementById('status');
 const shipInfoEl = document.getElementById('ship-info');
 const startBtn = document.getElementById('start-btn');
-const rotateBtn = document.getElementById('rotate-btn');
 const randomBtn = document.getElementById('random-btn');
 const resetBtn = document.getElementById('reset-btn');
 const hamburgerBtn = document.getElementById('hamburger-btn');
@@ -163,53 +170,47 @@ function getShipCells(startX, startY, size, orientation) {
   return cells;
 }
 
-function canPlaceShip(board, size, x, y, orientation, ignoreShip = null) {
-  const cells = getShipCells(x, y, size, orientation);
+function canPlaceCells(board, cells, ignoreShipName = null) {
   for (const [cx, cy] of cells) {
-    if (!inBounds(cx, cy)) return false;
+    if (cx < 0 || cy < 0 || cx >= BOARD_SIZE || cy >= BOARD_SIZE) return false;
     const existing = board[cy][cx];
-    if (existing && existing.ship && existing.ship.name !== ignoreShip) return false;
+    if (existing && existing.ship && existing.ship.name !== ignoreShipName) return false;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (dx === 0 && dy === 0) continue;
         const nx = cx + dx, ny = cy + dy;
-        if (inBounds(nx, ny)) {
-          const neighbor = board[ny][nx];
-          if (neighbor && neighbor.ship && neighbor.ship.name !== ignoreShip) return false;
-        }
+        if (nx < 0 || ny < 0 || nx >= BOARD_SIZE || ny >= BOARD_SIZE) continue;
+        const neighbor = board[ny][nx];
+        if (neighbor && neighbor.ship && neighbor.ship.name !== ignoreShipName) return false;
       }
     }
   }
   return true;
 }
 
+function canPlaceShip(board, size, x, y, orientation, ignoreShip = null) {
+  return canPlaceCells(board, getShipCells(x, y, size, orientation), ignoreShip);
+}
+
 function renderDock() {
   dockEl.innerHTML = '';
-  const SHIP_TYPES = [
-    { name: 'Carrier', size: 5 },
-    { name: 'Battleship', size: 4 },
-    { name: 'Cruiser', size: 3 },
-    { name: 'Submarine', size: 3 },
-    { name: 'Destroyer', size: 2 },
-  ];
   SHIP_TYPES.forEach((type) => {
-    const isPlaced = playerShips.find((s) => s.name === type.name);
+    const placed = playerShips.find((s) => s.name === type.name);
+    if (placed) return; // placed ships live on the board, not the yard
+    const orientation = dockOrientations[type.name] || 'horizontal';
     const shipDiv = document.createElement('div');
     shipDiv.className = 'ship';
+    if (orientation === 'vertical') shipDiv.classList.add('vertical');
     shipDiv.dataset.name = type.name;
-    shipDiv.title = `${type.name} (${type.size})${isPlaced ? ' — click to move' : ''}`;
-    if (isPlaced) shipDiv.classList.add('placed');
+    shipDiv.dataset.size = type.size;
+    shipDiv.title = `${type.name} (${type.size}) — tap/click to rotate, drag to place`;
     for (let i = 0; i < type.size; i++) {
       const cell = document.createElement('div');
       cell.className = 'cell';
       shipDiv.appendChild(cell);
     }
-    shipDiv.addEventListener('click', () => {
-      if (isPlaced) {
-        pickUpShip(playerShips.find((s) => s.name === type.name));
-      } else {
-        selectShip(type);
-      }
+    shipDiv.addEventListener('pointerdown', (e) => {
+      onShipPointerDown(e, { name: type.name, size: type.size, from: 'dock', shipRef: null });
     });
     dockEl.appendChild(shipDiv);
   });
@@ -224,37 +225,6 @@ function abilityLabel(ability) {
     doubletap: 'Double Tap',
   };
   return map[ability] || ability;
-}
-
-function selectShip(type) {
-  selectedShip = type;
-  movingShip = null;
-  shipInfoEl.textContent = `${type.name} (${type.size})`;
-  dockEl.querySelectorAll('.ship').forEach((el) => {
-    el.classList.toggle('selected', el.dataset.name === type.name);
-  });
-}
-
-function pickUpShip(ship) {
-  movingShip = ship;
-  selectedShip = { name: ship.name, size: ship.size };
-  shipInfoEl.textContent = `${ship.name} (${ship.size}) — reposition`;
-  // Derive orientation from cells
-  const cells = ship.cells.slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
-  const [first, second] = cells;
-  if (second) {
-    selectedOrientation = first[0] === second[0] ? 'vertical' : 'horizontal';
-  } else {
-    selectedOrientation = 'horizontal';
-  }
-  rotateBtn.textContent = `Rotate: ${selectedOrientation.charAt(0).toUpperCase() + selectedOrientation.slice(1)}`;
-  // Remove from board
-  ship.cells.forEach(([cx, cy]) => { playerBoard[cy][cx] = null; });
-  playerShips = playerShips.filter((s) => s !== ship);
-  renderDock();
-  renderSetupBoard();
-  bindSetupBoardClick();
-  startBtn.disabled = playerShips.length !== 5;
 }
 
 function boardToCells(board) {
@@ -305,78 +275,241 @@ function renderBoard(el, board, showShips, intelMap, isEnemy = false) {
   }
 }
 
-let playerBoardHoverBound = false;
-let setupBoardClickBound = false;
+let placementBound = false;
 
-function bindPlayerBoardHover() {
-  if (playerBoardHoverBound) return;
-  playerBoardHoverBound = true;
-  playerSetupBoardEl.addEventListener('mouseenter', (e) => {
-    const cell = e.target.closest('.cell');
-    if (cell) previewShip(cell, true);
-  }, true);
-  playerSetupBoardEl.addEventListener('mouseleave', () => clearPreview());
+function shipOrientation(ship) {
+  const cells = ship.cells.slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+  if (cells.length < 2) return 'horizontal';
+  return cells[0][0] === cells[1][0] ? 'vertical' : 'horizontal';
 }
 
-function bindSetupBoardClick() {
-  if (setupBoardClickBound) return;
-  setupBoardClickBound = true;
-  playerSetupBoardEl.addEventListener('click', (e) => {
+function cellsForAnchor(hx, hy, size, orientation) {
+  const half = Math.round((size - 1) / 2);
+  if (orientation === 'horizontal') return getShipCells(hx - half, hy, size, 'horizontal');
+  return getShipCells(hx, hy - half, size, 'vertical');
+}
+
+function bindPlacement() {
+  if (placementBound) return;
+  placementBound = true;
+  document.addEventListener('pointermove', onDragMove);
+  document.addEventListener('pointerup', onDragEnd);
+  document.addEventListener('pointercancel', onDragEnd);
+
+  // Delegated pointerdown on the setup board to lift a placed ship.
+  playerSetupBoardEl.addEventListener('pointerdown', (e) => {
+    if (gameStarted) return;
     const cell = e.target.closest('.cell');
-    if (!cell || gameStarted) return;
+    if (!cell) return;
     const x = Number(cell.dataset.x);
     const y = Number(cell.dataset.y);
-    const data = playerBoard[y][x];
-    if (data && data.ship && !selectedShip) {
-      pickUpShip(data.ship);
+    const data = playerBoard[y] && playerBoard[y][x];
+    if (data && data.ship) {
+      onShipPointerDown(e, { name: data.ship.name, size: data.ship.size, from: 'board', shipRef: data.ship });
+    }
+  });
+}
+
+function onShipPointerDown(e, info) {
+  if (gameStarted) return;
+  e.preventDefault();
+  const target = e.currentTarget;
+  const startX = e.clientX;
+  const startY = e.clientY;
+  const pointerId = e.pointerId;
+  const pointerType = e.pointerType || 'mouse';
+
+  dragState = {
+    info, startX, startY, pointerId, pointerType,
+    lastX: startX, lastY: startY,
+    moved: false,
+    active: false,
+    target,
+    longPressTimer: null,
+    originCells: null,
+    orientation: 'horizontal',
+  };
+
+  // Touch: long-press to lift and drag. Mouse: drag on move threshold.
+  if (pointerType === 'touch') {
+    dragState.longPressTimer = setTimeout(() => beginDrag(dragState), 400);
+  }
+  try { target.setPointerCapture(pointerId); } catch (_) {}
+}
+
+function beginDrag(state) {
+  if (state.active) return;
+  if (!dragState || dragState !== state) return;
+  state.active = true;
+  if (state.longPressTimer) { clearTimeout(state.longPressTimer); state.longPressTimer = null; }
+
+  const { info } = state;
+  if (info.from === 'board' && info.shipRef) {
+    state.originCells = info.shipRef.cells.slice();
+    liftShip(info.shipRef);
+    state.orientation = shipOrientation(info.shipRef);
+  } else {
+    state.orientation = dockOrientations[info.name] || 'horizontal';
+  }
+
+  state.target.classList.add('dragging');
+  renderSetupBoard();
+  updateDragGhost(state);
+}
+
+function onDragMove(e) {
+  if (!dragState) return;
+  const s = dragState;
+  if (e.pointerId !== s.pointerId) return;
+  s.lastX = e.clientX;
+  s.lastY = e.clientY;
+  const dx = e.clientX - s.startX;
+  const dy = e.clientY - s.startY;
+  if (!s.active) {
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+      s.moved = true;
+      if (s.longPressTimer) { clearTimeout(s.longPressTimer); s.longPressTimer = null; }
+      beginDrag(s);
+    }
+    return;
+  }
+  updateDragGhost(s);
+}
+
+function updateDragGhost(s) {
+  clearPreview();
+  const el = document.elementFromPoint(s.lastX, s.lastY);
+  if (!el) {
+    dockEl.classList.remove('drop-target');
+    return;
+  }
+  const dockHit = dockEl.contains(el);
+  const cellEl = playerSetupBoardEl.contains(el) ? el.closest('.cell') : null;
+  if (!cellEl) {
+    dockEl.classList.toggle('drop-target', dockHit);
+    return;
+  }
+  dockEl.classList.remove('drop-target');
+  const hx = Number(cellEl.dataset.x);
+  const hy = Number(cellEl.dataset.y);
+  const cells = cellsForAnchor(hx, hy, s.info.size, s.orientation);
+  const valid = canPlaceCells(playerBoard, cells, s.info.name);
+  cells.forEach(([cx, cy]) => {
+    const c = playerSetupBoardEl.querySelector(`.cell[data-x="${cx}"][data-y="${cy}"]`);
+    if (c) c.style.background = valid ? '#1f7a45' : '#8b1a1a';
+  });
+}
+
+function onDragEnd(e) {
+  if (!dragState) return;
+  const s = dragState;
+  if (e.pointerId !== s.pointerId) return;
+  dragState = null;
+  if (s.longPressTimer) { clearTimeout(s.longPressTimer); s.longPressTimer = null; }
+
+  if (!s.active) {
+    // Tap/click (no drag): rotate.
+    if (s.info.from === 'dock') rotateDockShip(s.info.name);
+    else if (s.info.shipRef) rotateShipInPlace(s.info.shipRef);
+    clearPreview();
+    return;
+  }
+
+  s.target.classList.remove('dragging');
+  dockEl.classList.remove('drop-target');
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const dockHit = el && dockEl.contains(el);
+  const cellEl = el && playerSetupBoardEl.contains(el) ? el.closest('.cell') : null;
+
+  if (dockHit) {
+    // Return to the ship yard, resetting to horizontal.
+    delete dockOrientations[s.info.name];
+  } else if (cellEl) {
+    const hx = Number(cellEl.dataset.x);
+    const hy = Number(cellEl.dataset.y);
+    const cells = cellsForAnchor(hx, hy, s.info.size, s.orientation);
+    if (canPlaceCells(playerBoard, cells, s.info.name)) {
+      placeShipAt(cells, s.info.name, s.info.size);
+    } else {
+      snapBack(s);
+    }
+  } else {
+    snapBack(s);
+  }
+
+  renderDock();
+  renderSetupBoard();
+  clearPreview();
+  startBtn.disabled = playerShips.length !== 5;
+}
+
+function snapBack(s) {
+  if (s.originCells) {
+    placeShipAt(s.originCells, s.info.name, s.info.size);
+  }
+  // From dock with no origin: ship simply returns to the yard.
+}
+
+function placeShipAt(cells, name, size) {
+  const ship = { name, size, cells: cells.map(([a, b]) => [a, b]), hits: 0, sunk: false, cooldown: 0 };
+  cells.forEach(([cx, cy]) => { playerBoard[cy][cx] = { ship, hit: false }; });
+  playerShips.push(ship);
+  delete dockOrientations[name];
+}
+
+function liftShip(ship) {
+  ship.cells.forEach(([cx, cy]) => { playerBoard[cy][cx] = null; });
+  playerShips = playerShips.filter((s) => s !== ship);
+}
+
+function rotatedCandidates(ship, orientation) {
+  const xs = ship.cells.map((c) => c[0]);
+  const ys = ship.cells.map((c) => c[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const half = (ship.size - 1) / 2;
+  const ints = (v) => (v % 1 === 0 ? [v] : [Math.floor(v), Math.ceil(v)]);
+  const candidates = [];
+  if (orientation === 'horizontal') {
+    for (const x0 of ints(cx - half)) for (const y0 of ints(cy)) {
+      candidates.push(getShipCells(x0, y0, ship.size, 'horizontal'));
+    }
+  } else {
+    for (const x0 of ints(cx)) for (const y0 of ints(cy - half)) {
+      candidates.push(getShipCells(x0, y0, ship.size, 'vertical'));
+    }
+  }
+  return candidates;
+}
+
+function rotateShipInPlace(ship) {
+  if (gameStarted) return;
+  const cur = shipOrientation(ship);
+  const target = cur === 'horizontal' ? 'vertical' : 'horizontal';
+  for (const cells of rotatedCandidates(ship, target)) {
+    if (canPlaceCells(playerBoard, cells, ship.name)) {
+      ship.cells.forEach(([cx, cy]) => { playerBoard[cy][cx] = null; });
+      ship.cells = cells.map(([a, b]) => [a, b]);
+      cells.forEach(([cx, cy]) => { playerBoard[cy][cx] = { ship, hit: false }; });
+      renderSetupBoard();
       return;
     }
-    if (!selectedShip) return;
-    placePlayerShip(selectedShip, x, y, selectedOrientation);
-  });
+  }
+  showToast("Can't rotate here.");
 }
 
-function renderSetupBoard() {
-  renderBoard(playerSetupBoardEl, playerBoard, true, new Map());
-}
-
-function previewShip(cellEl, show) {
-  if (!selectedShip || gameStarted || !cellEl) return;
-  clearPreview();
-  const x = Number(cellEl.dataset.x);
-  const y = Number(cellEl.dataset.y);
-  const ignoreShip = movingShip ? movingShip.name : null;
-  const valid = canPlaceShip(playerBoard, selectedShip.size, x, y, selectedOrientation, ignoreShip);
-  const coords = getShipCells(x, y, selectedShip.size, selectedOrientation);
-  coords.forEach(([cx, cy]) => {
-    const el = playerSetupBoardEl.querySelector(`.cell[data-x="${cx}"][data-y="${cy}"]`);
-    if (!el) return;
-    el.style.background = inBounds(cx, cy) ? (valid ? '#21618c' : '#5a1a1a') : '#2c2c2c';
-  });
+function rotateDockShip(name) {
+  const cur = dockOrientations[name] || 'horizontal';
+  dockOrientations[name] = cur === 'horizontal' ? 'vertical' : 'horizontal';
+  renderDock();
 }
 
 function clearPreview() {
   playerSetupBoardEl.querySelectorAll('.cell').forEach((el) => { el.style.background = ''; });
 }
 
-function placePlayerShip(type, x, y, orientation) {
-  const ignoreShip = movingShip ? movingShip.name : null;
-  if (!canPlaceShip(playerBoard, type.size, x, y, orientation, ignoreShip)) {
-    showToast('Invalid placement, try again.');
-    return;
-  }
-  const cells = getShipCells(x, y, type.size, orientation);
-  const ship = { name: type.name, size: type.size, cells: cells.map(([a, b]) => [a, b]), hits: 0, sunk: false, cooldown: 0 };
-  cells.forEach(([cx, cy]) => {
-    playerBoard[cy][cx] = { ship, hit: false };
-  });
-  playerShips.push(ship);
-  selectedShip = null;
-  movingShip = null;
-  shipInfoEl.textContent = '';
-  renderDock();
-  renderSetupBoard();
-  startBtn.disabled = playerShips.length !== 5;
+function renderSetupBoard() {
+  renderBoard(playerSetupBoardEl, playerBoard, true, new Map());
 }
 
 function resetGame() {
@@ -384,9 +517,8 @@ function resetGame() {
   enemyShips = [];
   playerBoard = createEmptyBoard();
   enemyBoard = createEmptyBoard();
-  selectedShip = null;
-  selectedOrientation = 'horizontal';
-  movingShip = null;
+  dragState = null;
+  dockOrientations = {};
   gameStarted = false;
   playerTurn = false;
   actionMode = 'basic';
@@ -409,14 +541,12 @@ function resetGame() {
   enemyBoardBound = false;
   startBtn.textContent = 'Start Game';
   startBtn.disabled = true;
-  rotateBtn.textContent = 'Rotate: Horizontal';
   shipInfoEl.textContent = '';
-  statusEl.textContent = 'Place your fleet. Each ship has one unique ability.';
+  statusEl.textContent = 'Place your fleet. Tap or click a ship to rotate, drag to place.';
 
   renderDock();
   renderSetupBoard();
-  bindPlayerBoardHover();
-  bindSetupBoardClick();
+  bindPlacement();
   renderHistory();
 }
 
@@ -632,7 +762,7 @@ function applyState(state) {
       startBtn.disabled = playerShips.length !== 5;
       renderDock();
       renderSetupBoard();
-      bindSetupBoardClick();
+      bindPlacement();
     }
   } else {
     // Solo mode
@@ -700,7 +830,7 @@ function applyState(state) {
       hamburgerMenu.classList.add('hidden');
       renderDock();
       renderSetupBoard();
-      bindSetupBoardClick();
+      bindPlacement();
       renderHistory();
     }
   }
@@ -943,29 +1073,16 @@ function clearAbilityPreview() {
   enemyBoardEl.classList.remove('sonar-hover');
 }
 
-rotateBtn.addEventListener('click', () => {
-  selectedOrientation = selectedOrientation === 'horizontal' ? 'vertical' : 'horizontal';
-  rotateBtn.textContent = `Rotate: ${selectedOrientation.charAt(0).toUpperCase() + selectedOrientation.slice(1)}`;
-  if (selectedShip) previewShip(playerSetupBoardEl.querySelector('.cell:hover'), true);
-});
-
 randomBtn.addEventListener('click', () => {
   if (gameStarted) return;
-  const SHIP_TYPES = [
-    { name: 'Carrier', size: 5 },
-    { name: 'Battleship', size: 4 },
-    { name: 'Cruiser', size: 3 },
-    { name: 'Submarine', size: 3 },
-    { name: 'Destroyer', size: 2 },
-  ];
   const result = randomizeBoard(SHIP_TYPES);
   playerBoard = result.board;
   playerShips = result.ships;
-  selectedShip = null;
+  dockOrientations = {};
   shipInfoEl.textContent = '';
   renderDock();
   renderSetupBoard();
-  bindSetupBoardClick();
+  bindPlacement();
   startBtn.disabled = false;
 });
 

@@ -377,25 +377,41 @@ button:disabled {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+  align-items: flex-start;
   min-height: 48px;
   margin: 10px 0;
+  padding: 6px;
+  border: 1px dashed transparent;
+  border-radius: 6px;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+#dock.drop-target {
+  background: rgba(47, 179, 101, 0.12);
+  border-color: var(--ship);
 }
 
 .ship {
   display: flex;
-  cursor: pointer;
+  cursor: grab;
   border-radius: 4px;
   overflow: hidden;
   opacity: 0.85;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .ship:hover { opacity: 1; }
 
-.ship.placed .cell { background: #1f7a45; }
+.ship.dragging {
+  opacity: 0.35;
+  cursor: grabbing;
+}
 
-.ship.selected .cell { outline: 2px solid var(--accent); }
+.ship.vertical { flex-direction: column; }
 
-.ship.placed.selected .cell { background: #3fb1d5; }
+.ship .cell { background: var(--ship); }
 
 .cell {
   width: var(--cell-size);
@@ -404,7 +420,9 @@ button:disabled {
   background: var(--panel);
 }
 
-.ship .cell { background: var(--ship); }
+#player-setup-board {
+  touch-action: none;
+}
 
 .board {
   display: grid;
