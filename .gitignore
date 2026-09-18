@@ -1,0 +1,11 @@
+# Runtime / state
+server.log
+run/
+sessions/
+__pycache__/
+*.pyc
+
+# Transient QA / notification helpers (not part of the game)
+qa_findings.txt
+qa_play.py
+send_findings.py

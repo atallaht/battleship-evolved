@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🚢 Battleship: Evolved</title>
+  <link rel="stylesheet" href="style.css?v=3">
+</head>
+<body>
+  <header id="top-bar">
+    <h1>Battleship: Evolved</h1>
+    <div class="hamburger-wrap">
+      <button id="hamburger-btn" aria-label="Menu">☰</button>
+      <div id="hamburger-menu" class="hidden">
+        <button id="menu-new-game">New Game</button>
+        <button id="menu-how-to-play">How to Play</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="status">Place your fleet. Each ship has one unique ability.</div>
+
+  <div id="setup">
+    <div id="setup-left">
+      <div id="fleet-panel" class="setup-panel">
+        <h2>Your Fleet</h2>
+        <p>Click a ship, then click your board to place. Click a placed ship on the board or in the dock to move it.</p>
+        <div id="dock"></div>
+        <div id="ship-info"></div>
+        <div class="setup-actions">
+          <button id="rotate-btn">Rotate: Horizontal</button>
+          <button id="random-btn">Random Layout</button>
+          <button id="reset-btn">Reset Board</button>
+          <button id="start-btn" disabled>Start Game</button>
+        </div>
+      </div>
+      <div id="match-options-panel" class="setup-panel">
+        <h2>Match Options</h2>
+        <label class="option-row">
+          <span>Board size:</span>
+          <select id="board-size-select">
+            <option value="16" selected>16 × 16</option>
+            <option value="24">24 × 24</option>
+          </select>
+        </label>
+        <label class="option-row">
+          <span>Opponent:</span>
+          <select id="mode-select">
+            <option value="solo" selected>Computer</option>
+            <option value="pvp">Human (two-player)</option>
+          </select>
+        </label>
+        <label class="option-row">
+          <input type="checkbox" id="debug-toggle">
+          <span>Debug mode (no cooldowns, reveal enemy ships)</span>
+        </label>
+      </div>
+      <div class="setup-panel ability-panel">
+        <h2>Ability Reference</h2>
+        <div id="ability-list" class="ability-list">
+          <div class="ability-entry"><strong>Carrier</strong> — Airstrike (CD 4): Strike one cell, then splash to 2 random orthogonally adjacent cells.</div>
+          <div class="ability-entry"><strong>Battleship</strong> — Broadside (CD 4): Strike 3 contiguous cells in a straight line, chosen by the player.</div>
+          <div class="ability-entry"><strong>Cruiser</strong> — Sonar Ping (CD 3): Reveal the true status (hit/miss/empty) of a 3×3 area, no damage dealt.</div>
+          <div class="ability-entry"><strong>Submarine</strong> — Torpedo Run (CD 3): Fire in a straight line up to 4 cells, stopping and dealing damage on the first ship contact.</div>
+          <div class="ability-entry"><strong>Destroyer</strong> — Double Tap (CD 5): Fire two separate single-cell basic shots in the same turn.</div>
+        </div>
+      </div>
+      <div id="game-history-panel" class="setup-panel game-history-panel">
+        <h2>Game History</h2>
+        <div id="game-history">
+          <p class="history-empty">No past games found on this browser.</p>
+        </div>
+      </div>
+    </div>
+    <div id="setup-right">
+      <div id="player-setup-board" class="board"></div>
+    </div>
+  </div>
+
+  <!-- PvP host waiting panel -->
+  <div id="pvp-lobby" class="hidden">
+    <div class="setup-panel">
+      <h2>Waiting for opponent</h2>
+      <p>Send this link to player 2:</p>
+      <input id="pvp-link" class="share-link" readonly>
+      <div class="setup-actions">
+        <button id="copy-link-btn">Copy Link</button>
+        <button id="cancel-lobby-btn">Cancel Game</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="game" class="hidden">
+    <div class="board-wrap">
+      <h2>Your Board</h2>
+      <div id="player-board" class="board"></div>
+    </div>
+    <div class="board-wrap">
+      <h2>Enemy Board</h2>
+      <div id="enemy-board" class="board"></div>
+    </div>
+  </div>
+
+  <div id="controls" class="hidden">
+    <div id="targeting-banner" class="hidden">Targeting: Basic Strike — select one cell</div>
+    <div id="ability-bar"></div>
+    <div id="target-controls" class="hidden">
+      <span id="target-label"></span>
+      <button data-dir="up">↑ Up</button>
+      <button data-dir="down">↓ Down</button>
+      <button data-dir="left">← Left</button>
+      <button data-dir="right">→ Right</button>
+      <button id="cancel-target-btn">Cancel</button>
+    </div>
+  </div>
+
+  <div id="how-to-play">
+    <button id="how-to-toggle" class="how-to-toggle" aria-expanded="false" aria-controls="how-to-body">How to Play ▼</button>
+    <div id="how-to-body" class="how-to-body hidden">
+      <p><strong>Objective:</strong> Sink all of your opponent's ships before they sink yours.</p>
+      <p><strong>Setup:</strong> Place your fleet on the board. Ships cannot touch each other, even diagonally. Click a ship in the dock, then click your board to place it. Use Rotate or Random Layout if you prefer.</p>
+      <p><strong>Turns:</strong> On your turn, select a strike type and click the enemy board to fire. When it is not your turn, all ability buttons are disabled.</p>
+      <ul>
+        <li><strong>Basic Strike</strong> — one cell.</li>
+        <li><strong>Airstrike</strong> (Carrier) — hits the target plus 2 random adjacent cells.</li>
+        <li><strong>Broadside</strong> (Battleship) — pick a start cell, then a direction; hits 3 cells in a line.</li>
+        <li><strong>Sonar Ping</strong> (Cruiser) — reveals all cells in a 3×3 area with no damage. Hovering highlights the scanned area in yellow with a bright outline around each affected cell.</li>
+        <li><strong>Torpedo Run</strong> (Submarine) — pick a start cell, then a direction; travels up to 4 cells and stops at the first ship hit. Hovering over a direction button previews that exact ray.</li>
+        <li><strong>Double Tap</strong> (Destroyer) — fire two Basic Strikes in one turn.</li>
+      </ul>
+      <p><strong>Cooldowns:</strong> Each ship ability has a cooldown after use, shown as a small numbered badge on the card. Basic Strike is always available. Sunk ships are marked with the ship name followed by “— SUNK” and the card is disabled.</p>
+      <p><strong>Board Colors:</strong> Green cells are your ships, red are hits, blue-grey are misses, and yellow-tinted cells are Sonar intel. The enemy board is hidden unless Debug mode is on or the game ends.</p>
+      <p><strong>Winning:</strong> Sink every enemy ship to win.</p>
+    </div>
+  </div>
+
+  <div id="pvp-footer" class="hidden">
+    <div class="setup-panel">
+      <strong>Guest invite link:</strong>
+      <input id="pvp-footer-link" class="share-link" readonly>
+      <button id="copy-footer-link-btn">Copy Link</button>
+    </div>
+  </div>
+
+  <div id="how-to-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="how-to-title">
+    <div class="modal">
+      <button id="how-to-close" class="modal-close" aria-label="Close">✕</button>
+      <div class="modal-body">
+        <h2 id="how-to-title">How to Play: Battleship: Evolved</h2>
+
+        <p class="rule-intro">Two fleets. One ocean. Every hull carries a secret. This is not your grandfather's Battleship — here, the ships are alive, and each one wields a weapon of its own. Hide your fleet, read the enemy, and sink all five of theirs before they send yours to the deep.</p>
+
+        <h3>The Objective</h3>
+        <p>Locate and destroy every one of your opponent's five ships. You win the moment the last enemy hull slips beneath the waves. Until then, the war is very much on.</p>
+
+        <h3>Setting the Stage</h3>
+        <p>Each player commands a private grid — your own hidden waters. Place your five ships before the battle begins. Choose their berths wisely, because the enemy sees nothing of your arrangement until their shells land.</p>
+        <ul>
+          <li><strong>No touching:</strong> Ships may never touch — not edge-to-edge, not even corner-to-corner. Keep clear water between every hull.</li>
+          <li><strong>Straight lines only:</strong> Each ship lies horizontally or vertically. No diagonals, no bends.</li>
+          <li><strong>Click to place:</strong> Pick a ship from the dock, then click a cell on your board. Click a placed ship to lift and reposition it. Use <em>Rotate</em> to flip its heading, or <em>Random Layout</em> to let fate scatter your fleet.</li>
+        </ul>
+
+        <h3>The Rhythm of War</h3>
+        <p>Play alternates one action at a time. On your turn you choose exactly one thing to do: fire a plain shot, or unleash a ship's ability. There is no bonus turn for a hit — every shot, hit or miss, hands the initiative to your foe. On a big ocean, wasted moves are costly; make each one count.</p>
+
+        <h3>Your Fleet &amp; Their Gifts</h3>
+
+        <div class="rule-ship">
+          <h4><span class="rule-ship-name">Carrier</span> <span class="rule-ship-size">(5 cells)</span> — Airstrike</h4>
+          <p>Call down a strike on a single cell, then let the blast wash over two random neighboring cells. A hammer blow that punishes clustered fleets.</p>
+        </div>
+
+        <div class="rule-ship">
+          <h4><span class="rule-ship-name">Battleship</span> <span class="rule-ship-size">(4 cells)</span> — Broadside</h4>
+          <p>Rake three contiguous cells in a straight line — horizontal or vertical, your choice. A wall of iron that carves a trench through the enemy's waters.</p>
+        </div>
+
+        <div class="rule-ship">
+          <h4><span class="rule-ship-name">Cruiser</span> <span class="rule-ship-size">(3 cells)</span> — Sonar Ping</h4>
+          <p>Send a pulse through a 3×3 area and read the echoes. It reveals which cells hold a ship and which are empty — but it deals no damage. Knowledge, not firepower: scout where to strike next.</p>
+        </div>
+
+        <div class="rule-ship">
+          <h4><span class="rule-ship-name">Submarine</span> <span class="rule-ship-size">(3 cells)</span> — Torpedo Run</h4>
+          <p>Launch a torpedo down a straight line of up to four cells. It runs silent and deep until it strikes the first hull in its path, then detonates. A hunter that punishes careless placement.</p>
+        </div>
+
+        <div class="rule-ship">
+          <h4><span class="rule-ship-name">Destroyer</span> <span class="rule-ship-size">(2 cells)</span> — Double Tap</h4>
+          <p>Fire two separate single-cell shots in the same turn. Twice the probing, one turn's tempo — ideal for finishing off a wounded ship.</p>
+        </div>
+
+        <h3>The Basic Strike</h3>
+        <p>One cell, one shell. Always available, no cooldown, no ceremony. When every ability is recharging and every hint is spent, the plain shot remains your most honest weapon.</p>
+
+        <h3>Cooldowns &amp; the Cost of Power</h3>
+        <ul>
+          <li><strong>Per-ship, per-ability:</strong> Each ship's weapon runs on its own cooldown. Spend it and it must rest.</li>
+          <li><strong>Countdown on your turns:</strong> A cooldown ticks down by one at the end of each of <em>your</em> turns — not your opponent's. A "3-turn" cooldown means you wait three of your own turns before firing it again.</li>
+          <li><strong>Watch the badge:</strong> A small number on an ability card shows how many of your turns remain before it's ready.</li>
+          <li><strong>Sunk means silent:</strong> The moment a ship goes down, its ability is gone for good. Protect your ability ships — losing a Carrier isn't just five cells, it's the loss of your Airstrike.</li>
+        </ul>
+
+        <h3>Damage &amp; Sinking</h3>
+        <p>A cell struck by any weapon is marked <em>hit</em> if it holds a ship, or <em>miss</em> if it holds only water. A ship sinks once every one of its cells has been hit. Beware area weapons — Airstrikes and Torpedo Runs can catch ships you weren't even aiming at, revealing your hand as much as theirs.</p>
+
+        <h3>Reading the Board</h3>
+        <ul>
+          <li><strong>Green</strong> — your own ships, safe in your waters.</li>
+          <li><strong>Red</strong> — a confirmed hit.</li>
+          <li><strong>Blue-grey</strong> — a miss: nothing but empty sea.</li>
+          <li><strong>Yellow</strong> — Sonar intel: cells you've scouted but not yet struck.</li>
+        </ul>
+        <p>Your enemy's board is veiled — you see only the shots you've landed and the echoes you've gathered, until the game ends and the fog lifts to reveal all.</p>
+
+        <h3>Victory</h3>
+        <p>Sink all five enemy ships and the ocean is yours. The battle ends the instant the last hull goes under — no last shots, no consolation turns, just victory and the full enemy board laid bare.</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="game.js?v=3"></script>
+</body>
+</html>
