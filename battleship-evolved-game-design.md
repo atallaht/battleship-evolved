@@ -52,11 +52,11 @@ After the action resolves (hit/miss/reveal/erase), the turn passes to the oppone
 
 | Ship | Weapon | Effect | Cooldown |
 |---|---|---|---|
-| Carrier (5) | **Airstrike** | Hit a chosen cell, then splash damage to 2 additional random cells orthogonally adjacent to it | 3 turns |
-| Battleship (4) | **Broadside** | Hit 3 contiguous cells in a straight line (horizontal or vertical), chosen by the player | 3 turns |
-| Cruiser (3) | **Sonar Ping** | Reveal the true hit/miss/empty status of every cell in a 3x3 area (no damage dealt) | 2 turns |
-| Submarine (3) | **Torpedo Run** | Fire in a straight line up to 4 cells; the shot stops and deals damage on the first ship cell it contacts | 2 turns |
-| Destroyer (2) | **Double Tap** | Fire two separate single-cell basic shots in the same turn | 4 turns |
+| Carrier (5) | **Airstrike** | Hit a chosen cell, then splash damage to 2 additional random cells orthogonally adjacent to it | 4 turns |
+| Battleship (4) | **Broadside** | Hit 3 contiguous cells in a straight line (horizontal or vertical), chosen by the player | 4 turns |
+| Cruiser (3) | **Sonar Ping** | Reveal the true hit/miss/empty status of every cell in a 3x3 area (no damage dealt) | 3 turns |
+| Submarine (3) | **Torpedo Run** | Fire in a straight line up to 4 cells; the shot stops and deals damage on the first ship cell it contacts | 3 turns |
+| Destroyer (2) | **Double Tap** | Fire two separate single-cell basic shots in the same turn | 5 turns |
 | Any one ship (player's choice at setup) | **Ghost Wake** (replaces that ship's ability) | Erase a "miss" marker the enemy has already recorded on your board, hiding that cell's tested status | 3 turns |
 
 ### Notes on Ghost Wake

@@ -47,12 +47,12 @@ def save_game(game_id, state):
         json.dump(state, f)
 
 
-def create_empty_board():
-    return [[None for _ in range(BOARD_SIZE)] for _ in range(BOARD_SIZE)]
+def create_empty_board(size=BOARD_SIZE):
+    return [[None for _ in range(size)] for _ in range(size)]
 
 
-def in_bounds(x, y):
-    return 0 <= x < BOARD_SIZE and 0 <= y < BOARD_SIZE
+def in_bounds(x, y, size=BOARD_SIZE):
+    return 0 <= x < size and 0 <= y < size
 
 
 def ship_cells(start_x, start_y, size, orientation):
@@ -65,10 +65,10 @@ def ship_cells(start_x, start_y, size, orientation):
     return cells
 
 
-def can_place_ship(board, size, x, y, orientation, ignore_ship=None):
+def can_place_ship(board, size, x, y, orientation, ignore_ship=None, board_size=BOARD_SIZE):
     cells = ship_cells(x, y, size, orientation)
     for cx, cy in cells:
-        if not in_bounds(cx, cy):
+        if not in_bounds(cx, cy, board_size):
             return False
         existing = board[cy][cx]
         if existing and existing.get("ship") and existing["ship"] != ignore_ship:
@@ -78,25 +78,25 @@ def can_place_ship(board, size, x, y, orientation, ignore_ship=None):
                 if dx == 0 and dy == 0:
                     continue
                 nx, ny = cx + dx, cy + dy
-                if in_bounds(nx, ny):
+                if in_bounds(nx, ny, board_size):
                     neighbor = board[ny][nx]
                     if neighbor and neighbor.get("ship") and neighbor["ship"] != ignore_ship:
                         return False
     return True
 
 
-def randomize_board():
-    board = create_empty_board()
+def randomize_board(size=BOARD_SIZE):
+    board = create_empty_board(size)
     ships = []
     for ship_type in SHIP_TYPES:
         placed = False
         attempts = 0
         while not placed and attempts < 2000:
             attempts += 1
-            x = random.randrange(BOARD_SIZE)
-            y = random.randrange(BOARD_SIZE)
+            x = random.randrange(size)
+            y = random.randrange(size)
             orientation = "horizontal" if random.random() < 0.5 else "vertical"
-            if not can_place_ship(board, ship_type["size"], x, y, orientation):
+            if not can_place_ship(board, ship_type["size"], x, y, orientation, board_size=size):
                 continue
             cells = ship_cells(x, y, ship_type["size"], orientation)
             ship = {
@@ -114,7 +114,7 @@ def randomize_board():
             ships.append(ship)
             placed = True
         if not placed:
-            return randomize_board()
+            return randomize_board(size)
     return board, ships
 
 
@@ -162,8 +162,8 @@ def new_game(mode="solo", debug=False, board_size=BOARD_SIZE, player_board_input
             player_board = player_board_input
             player_ships = extract_ships(player_board)
         else:
-            player_board, player_ships = randomize_board()
-        enemy_board, enemy_ships = randomize_board()
+            player_board, player_ships = randomize_board(board_size)
+        enemy_board, enemy_ships = randomize_board(board_size)
         state["player_board"] = player_board
         state["player_ships"] = player_ships
         state["enemy_board"] = enemy_board
@@ -211,10 +211,14 @@ def find_ship(ships, name):
 
 
 def board_at(board, x, y):
+    if not (0 <= y < len(board) and 0 <= x < len(board[y])):
+        return None
     return board[y][x]
 
 
 def set_board(board, x, y, value):
+    if not (0 <= y < len(board) and 0 <= x < len(board[y])):
+        return
     board[y][x] = value
 
 
@@ -260,7 +264,7 @@ def airstrike(state, side, x, y):
     for nx, ny in neighbors:
         if picked >= 2:
             break
-        if not in_bounds(nx, ny):
+        if not in_bounds(nx, ny, state["board_size"]):
             continue
         cell = board_at(board, nx, ny)
         if cell and cell.get("hit"):
@@ -277,7 +281,7 @@ def broadside(state, side, x, y, direction):
     dx, dy = direction["x"], direction["y"]
     for i in range(3):
         nx, ny = x + dx * i, y + dy * i
-        if not in_bounds(nx, ny):
+        if not in_bounds(nx, ny, state["board_size"]):
             return False
     for i in range(3):
         nx, ny = x + dx * i, y + dy * i
@@ -292,7 +296,7 @@ def torpedo_run(state, side, x, y, direction):
     dx, dy = direction["x"], direction["y"]
     for i in range(4):
         nx, ny = x + dx * i, y + dy * i
-        if not in_bounds(nx, ny):
+        if not in_bounds(nx, ny, state["board_size"]):
             if i > 0:
                 px, py = x + dx * (i - 1), y + dy * (i - 1)
                 cell = board_at(board, px, py)
@@ -304,7 +308,7 @@ def torpedo_run(state, side, x, y, direction):
             strike_cell(board, ships, nx, ny)
             return
     ex, ey = x + dx * 3, y + dy * 3
-    if in_bounds(ex, ey):
+    if in_bounds(ex, ey, state["board_size"]):
         cell = board_at(board, ex, ey)
         if cell is None:
             set_board(board, ex, ey, {"hit": True})
@@ -321,7 +325,7 @@ def sonar(state, side, x, y):
     for dy in range(-1, 2):
         for dx in range(-1, 2):
             nx, ny = x + dx, y + dy
-            if not in_bounds(nx, ny):
+            if not in_bounds(nx, ny, state["board_size"]):
                 continue
             cell = board_at(target_board, nx, ny)
             key = f"{nx},{ny}"
@@ -420,7 +424,7 @@ def computer_turn(state):
 
     if x is None:
         while True:
-            x, y = random.randrange(BOARD_SIZE), random.randrange(BOARD_SIZE)
+            x, y = random.randrange(state["board_size"]), random.randrange(state["board_size"])
             key = f"{x},{y}"
             if key not in shots:
                 break
@@ -432,7 +436,7 @@ def computer_turn(state):
         for d in [(0, -1), (0, 1), (-1, 0), (1, 0)]:
             nx, ny = x + d[0], y + d[1]
             key = f"{nx},{ny}"
-            if in_bounds(nx, ny) and key not in shots:
+            if in_bounds(nx, ny, state["board_size"]) and key not in shots:
                 queue.append([nx, ny])
 
     if result == "sunk":
@@ -471,10 +475,17 @@ def handle_action(state, payload, side):
     else:
         if not state["game_started"]:
             return state
+        if not state["player_turn"]:
+            state["status"] = "Not your turn."
+            return state
 
     action = payload.get("action", "basic")
     x = payload.get("x")
     y = payload.get("y")
+
+    if not isinstance(x, int) or not isinstance(y, int) or not in_bounds(x, y, state["board_size"]):
+        state["status"] = "Coordinates out of bounds."
+        return state
 
     if state["mode"] == "solo" and state["target_mode"]:
         return state
@@ -583,7 +594,7 @@ def airstrike_solo(state, x, y):
     for nx, ny in neighbors:
         if picked >= 2:
             break
-        if not in_bounds(nx, ny):
+        if not in_bounds(nx, ny, state["board_size"]):
             continue
         cell = board_at(state["enemy_board"], nx, ny)
         if cell and cell.get("hit"):
@@ -687,7 +698,7 @@ def broadside_solo(state, x, y, direction):
     dx, dy = direction["x"], direction["y"]
     for i in range(3):
         nx, ny = x + dx * i, y + dy * i
-        if not in_bounds(nx, ny):
+        if not in_bounds(nx, ny, state["board_size"]):
             return False
     for i in range(3):
         nx, ny = x + dx * i, y + dy * i
@@ -699,7 +710,7 @@ def torpedo_run_solo(state, x, y, direction):
     dx, dy = direction["x"], direction["y"]
     for i in range(4):
         nx, ny = x + dx * i, y + dy * i
-        if not in_bounds(nx, ny):
+        if not in_bounds(nx, ny, state["board_size"]):
             if i > 0:
                 px, py = x + dx * (i - 1), y + dy * (i - 1)
                 cell = board_at(state["enemy_board"], px, py)
@@ -711,7 +722,7 @@ def torpedo_run_solo(state, x, y, direction):
             strike_cell(state["enemy_board"], state["enemy_ships"], nx, ny)
             return
     ex, ey = x + dx * 3, y + dy * 3
-    if in_bounds(ex, ey):
+    if in_bounds(ex, ey, state["board_size"]):
         cell = board_at(state["enemy_board"], ex, ey)
         if cell is None:
             set_board(state["enemy_board"], ex, ey, {"hit": True})
@@ -742,13 +753,12 @@ def sanitize_state(state, side=None):
             return out
 
         opponent = "guest" if side == "host" else "host"
-        out["your_board"] = state["players"][side]["board"] or create_empty_board()
+        out["your_board"] = state["players"][side]["board"] or create_empty_board(state["board_size"])
         out["your_ships"] = state["players"][side]["ships"] or []
         out["your_intel"] = state["players"][side]["intel"]
         opponent_board = state["players"][opponent]["board"]
-        out["enemy_board"] = (opponent_board if state["debug"] else scrub_board(opponent_board)) if opponent_board else create_empty_board()
+        out["enemy_board"] = (opponent_board if state["debug"] else scrub_board(opponent_board)) if opponent_board else create_empty_board(state["board_size"])
         out["enemy_ships"] = state["players"][opponent]["ships"] or []
-        out["enemy_intel"] = state["players"][opponent]["intel"]
         out["target_mode"] = state["players"][side].get("target_mode")
         out["double_tap_pending"] = state["players"][side].get("double_tap_pending", 0)
         out["is_your_turn"] = state["current_side"] == side and state["game_started"]
@@ -763,7 +773,6 @@ def sanitize_state(state, side=None):
         out["player_ships"] = state["player_ships"]
         out["enemy_ships"] = state["enemy_ships"]
         out["player_intel"] = state["player_intel"]
-        out["enemy_intel"] = state["enemy_intel"]
 
     return out
 
@@ -937,6 +946,7 @@ def main():
     os.chmod(SOCKET_PATH, 0o666)
 
     while True:
+        conn = None
         try:
             conn, _ = server.accept()
             with conn:
@@ -947,6 +957,11 @@ def main():
                 send_json(conn, status, response)
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
+            if conn is not None:
+                try:
+                    send_json(conn, 500, {"error": "Internal server error"})
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":
