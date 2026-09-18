@@ -305,7 +305,12 @@ function renderBoard(el, board, showShips, intelMap, isEnemy = false) {
   }
 }
 
+let playerBoardHoverBound = false;
+let setupBoardClickBound = false;
+
 function bindPlayerBoardHover() {
+  if (playerBoardHoverBound) return;
+  playerBoardHoverBound = true;
   playerSetupBoardEl.addEventListener('mouseenter', (e) => {
     const cell = e.target.closest('.cell');
     if (cell) previewShip(cell, true);
@@ -314,6 +319,8 @@ function bindPlayerBoardHover() {
 }
 
 function bindSetupBoardClick() {
+  if (setupBoardClickBound) return;
+  setupBoardClickBound = true;
   playerSetupBoardEl.addEventListener('click', (e) => {
     const cell = e.target.closest('.cell');
     if (!cell || gameStarted) return;
@@ -738,16 +745,46 @@ async function handleEnemyClick(x, y) {
   });
   if (!res.ok) return;
   const data = await res.json();
-  await paceComputerTurn();
-  applyState(data.game);
+  await paceComputerTurn(data);
 }
 
-async function paceComputerTurn() {
-  // Solo vs computer: add a short "thinking" beat so the computer's instant
-  // move doesn't feel mechanical. Debug mode keeps the computer instant.
-  if (GAME_MODE !== 'solo' || DEBUG_MODE) return;
+function revealPlayerShot(state) {
+  // Render the enemy board immediately so the player sees their own shot land
+  // right away, while the computer's reply stays hidden on the player board.
+  enemyIntel = new Map(Object.entries(state.player_intel || {}));
+  const enemy = boardToCells(state.enemy_board);
+  enemyBoard = enemy.board;
+  enemyShips = state.enemy_ships;
+  enemyShips.forEach((ship) => {
+    ship.cells.forEach(([cx, cy]) => {
+      const cell = enemyBoard[cy][cx];
+      if (cell) cell.ship = ship;
+    });
+  });
+  renderBoard(enemyBoardEl, enemyBoard, DEBUG_MODE || !!state.winner, enemyIntel, true);
+}
+
+async function paceComputerTurn(data) {
+  // Solo vs computer: reveal the player's shot instantly, then pause so the
+  // computer's move doesn't feel mechanical. Debug mode stays instant.
+  if (GAME_MODE !== 'solo' || DEBUG_MODE) {
+    applyState(data.game);
+    return;
+  }
+  revealPlayerShot(data.game);
+  // If the player just won, or is mid-double-tap (shot 1/2), the computer
+  // hasn't moved — finish immediately. Otherwise the computer already moved
+  // synchronously and we pace the reveal.
+  const st = data.game;
+  if (st.winner || st.double_tap_pending) {
+    applyState(st);
+    return;
+  }
+  playerTurn = false;
+  renderAbilityBar();
   statusEl.textContent = 'Computer is thinking…';
   await new Promise((r) => setTimeout(r, 800 + Math.random() * 500));
+  applyState(st);
 }
 
 async function executeTargetMode(dirName) {
@@ -762,8 +799,7 @@ async function executeTargetMode(dirName) {
   });
   if (!res.ok) return;
   const data = await res.json();
-  await paceComputerTurn();
-  applyState(data.game);
+  await paceComputerTurn(data);
 }
 
 const ABILITY_META = {
