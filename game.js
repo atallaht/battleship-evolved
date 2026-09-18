@@ -35,8 +35,6 @@ const targetingBannerEl = document.getElementById('targeting-banner');
 const targetControlsEl = document.getElementById('target-controls');
 const targetLabelEl = document.getElementById('target-label');
 const abilityBarEl = document.getElementById('ability-bar');
-const howToToggle = document.getElementById('how-to-toggle');
-const howToBody = document.getElementById('how-to-body');
 const menuHowToPlay = document.getElementById('menu-how-to-play');
 const howToModal = document.getElementById('how-to-modal');
 const howToClose = document.getElementById('how-to-close');
@@ -1025,12 +1023,6 @@ document.getElementById('cancel-target-btn').addEventListener('click', () => {
   targetMode = null;
   targetControlsEl.classList.add('hidden');
   clearAbilityPreview();
-});
-
-howToToggle.addEventListener('click', () => {
-  const expanded = howToBody.classList.toggle('hidden');
-  howToToggle.setAttribute('aria-expanded', String(!expanded));
-  howToToggle.textContent = expanded ? 'How to Play ▼' : 'How to Play ▲';
 });
 
 function previewTargetDirection(dirName) {

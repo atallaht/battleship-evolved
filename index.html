@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>🚢 Battleship: Evolved</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <header id="top-bar">
@@ -114,26 +114,6 @@
     </div>
   </div>
 
-  <div id="how-to-play">
-    <button id="how-to-toggle" class="how-to-toggle" aria-expanded="false" aria-controls="how-to-body">How to Play ▼</button>
-    <div id="how-to-body" class="how-to-body hidden">
-      <p><strong>Objective:</strong> Sink all of your opponent's ships before they sink yours.</p>
-      <p><strong>Setup:</strong> Place your fleet on the board. Ships cannot touch each other, even diagonally. Click a ship in the dock, then click your board to place it. Use Rotate or Random Layout if you prefer.</p>
-      <p><strong>Turns:</strong> On your turn, select a strike type and click the enemy board to fire. When it is not your turn, all ability buttons are disabled.</p>
-      <ul>
-        <li><strong>Basic Strike</strong> — one cell.</li>
-        <li><strong>Airstrike</strong> (Carrier) — hits the target plus 2 random adjacent cells.</li>
-        <li><strong>Broadside</strong> (Battleship) — pick a start cell, then a direction; hits 3 cells in a line.</li>
-        <li><strong>Sonar Ping</strong> (Cruiser) — reveals all cells in a 3×3 area with no damage. Hovering highlights the scanned area in yellow with a bright outline around each affected cell.</li>
-        <li><strong>Torpedo Run</strong> (Submarine) — pick a start cell, then a direction; travels up to 4 cells and stops at the first ship hit. Hovering over a direction button previews that exact ray.</li>
-        <li><strong>Double Tap</strong> (Destroyer) — fire two Basic Strikes in one turn.</li>
-      </ul>
-      <p><strong>Cooldowns:</strong> Each ship ability has a cooldown after use, shown as a small numbered badge on the card. Basic Strike is always available. Sunk ships are marked with the ship name followed by “— SUNK” and the card is disabled.</p>
-      <p><strong>Board Colors:</strong> Green cells are your ships, red are hits, blue-grey are misses, and yellow-tinted cells are Sonar intel. The enemy board is hidden unless Debug mode is on or the game ends.</p>
-      <p><strong>Winning:</strong> Sink every enemy ship to win.</p>
-    </div>
-  </div>
-
   <div id="pvp-footer" class="hidden">
     <div class="setup-panel">
       <strong>Guest invite link:</strong>
@@ -222,6 +202,6 @@
 
   <div id="toast" class="hidden"></div>
 
-  <script src="game.js?v=3"></script>
+  <script src="game.js?v=4"></script>
 </body>
 </html>
