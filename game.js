@@ -1159,6 +1159,10 @@ document.addEventListener('click', (e) => {
 boardSizeSelect.addEventListener('change', () => setBoardSize(boardSizeSelect.value));
 modeSelect.addEventListener('change', () => {
   GAME_MODE = modeSelect.value;
+  // Debug mode is solo-only: hide the menu option in PvP.
+  const debugOption = document.getElementById('debug-menu-option');
+  if (debugOption) debugOption.classList.toggle('hidden', GAME_MODE === 'pvp');
+  if (GAME_MODE === 'pvp') debugToggle.checked = false;
 });
 
 function copyToClipboard(inputEl, buttonEl) {
@@ -1255,12 +1259,18 @@ if (urlGameId) {
     GAME_MODE = 'pvp';
     modeSelect.value = 'pvp';
     setupEl.classList.add('guest-only');
+    const debugOption = document.getElementById('debug-menu-option');
+    if (debugOption) debugOption.classList.add('hidden');
+    if (debugToggle) debugToggle.checked = false;
     statusEl.textContent = 'Place your fleet, then click Start Game to join.';
     fetch(`${API_URL}/games/${GAME_ID}/access`, { method: 'POST' }).catch(() => {});
   } else if (urlSide === 'host') {
     MY_SIDE = 'host';
     GAME_MODE = 'pvp';
     modeSelect.value = 'pvp';
+    const debugOption = document.getElementById('debug-menu-option');
+    if (debugOption) debugOption.classList.add('hidden');
+    if (debugToggle) debugToggle.checked = false;
   }
   loadGame();
   ensurePvpPolling();

@@ -852,6 +852,8 @@ def route(method, path, body):
         mode = payload.get("mode", "solo")
         if mode not in ("solo", "pvp"):
             return 400, {"error": "Invalid mode"}
+        if mode == "pvp" and payload.get("debug"):
+            return 400, {"error": "Debug mode is not available in PvP."}
         if mode == "pvp" and not side:
             side = "host"
         state = new_game(
