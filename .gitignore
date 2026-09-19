@@ -11,3 +11,4 @@ qa_play.py
 send_findings.py
 smoke_test.py
 qa_e2e.py
+send_qa_report.py
