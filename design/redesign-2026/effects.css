@@ -1,0 +1,192 @@
+/* Chart overlay styles. Canvas projectile timing lives in ordnance.js. */
+:root {
+  --fx-travel: 700ms;   /* jet / torpedo traversal */
+  --fx-impact: 360ms;   /* burst / splash pop */
+  --fx-flash: 120ms;    /* reduced-motion substitute */
+  --fx-gap: 280ms;      /* beat between sequential impacts */
+}
+
+.fx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  overflow: hidden;
+}
+
+.fx { position: absolute; transform-origin: center; }
+
+/* ---------- shell tracer (basic strike / double tap shot legs) ---------- */
+/* A short bright dash rotating toward the target; JS sets --fx-angle. */
+.fx-tracer {
+  width: 34px; height: 2px;
+  background: linear-gradient(90deg, transparent, #FFF3D6 55%, var(--flare));
+  transform: rotate(var(--fx-angle, 0deg));
+  transform-origin: right center;
+  animation: fx-tracer var(--fx-impact) ease-out forwards;
+  opacity: 0;
+}
+@keyframes fx-tracer {
+  0%   { opacity: 0;  clip-path: inset(0 100% 0 0); }
+  35%  { opacity: 1;  clip-path: inset(0 40% 0 0); }
+  100% { opacity: 0;  clip-path: inset(0 0 0 0); }
+}
+
+/* ---------- miss: foam ring ---------- */
+.fx-ring {
+  border-radius: 50%;
+  border: 2px solid var(--foam);
+  box-shadow: 0 0 6px rgba(169, 195, 204, 0.35), inset 0 0 6px rgba(169, 195, 204, 0.25);
+  animation: fx-ring calc(var(--fx-impact) * 1.6) ease-out forwards;
+  opacity: 0;
+}
+@keyframes fx-ring {
+  0%   { opacity: 0;    scale: 0.4; }
+  30%  { opacity: 0.95; scale: 0.85; }
+  100% { opacity: 0;    scale: 1.15; }
+}
+
+/* ---------- hit: burst pop (uses decals/burst.svg via JS background) ---------- */
+.fx-burst {
+  background: url('assets/decals/burst.svg') center / contain no-repeat;
+  animation: fx-burst var(--fx-impact) cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
+  opacity: 0;
+}
+@keyframes fx-burst {
+  0%   { opacity: 0;   scale: 0.35; }
+  45%  { opacity: 1;   scale: 1.05; }
+  75%  { opacity: 0.9; scale: 1; }
+  100% { opacity: 0;   scale: 1.1; }
+}
+
+/* broadside: gun-flash at the firing origin line, before the tracers */
+.fx-flash-small {
+  width: 70%; height: 70%;
+  background: radial-gradient(circle, #FFE9A8 0 30%, var(--flare) 65%, transparent 80%);
+  animation: fx-flash-pop var(--fx-impact) ease-out forwards;
+  opacity: 0;
+}
+@keyframes fx-flash-pop {
+  0%   { opacity: 0;   scale: 0.3; }
+  40%  { opacity: 1;   scale: 1; }
+  100% { opacity: 0;   scale: 1.3; }
+}
+
+/* ---------- airstrike: jet flyby (assets/fx/jet.svg via JS) ---------- */
+.fx-jet {
+  height: calc(var(--cell-px, 22px) * 1.6);
+  filter: brightness(1.35) drop-shadow(0 1px 1px rgba(233, 242, 244, 0.6)) drop-shadow(calc(var(--cell-px, 22px) * -1.2) calc(var(--cell-px, 22px) / 2) calc(var(--cell-px, 22px) / 3) rgba(0, 0, 0, 0.4));
+  animation: fx-flyby var(--fx-travel) cubic-bezier(0.3, 0, 0.7, 1) forwards;
+  opacity: 0;
+}
+@keyframes fx-flyby {
+  0%   { opacity: 0;   translate: var(--fx-travel-in, 60px) 0; }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; }
+  100% { opacity: 0;   translate: var(--fx-travel-out, -300px) 0; }
+}
+
+/* ---------- torpedo run: bubble wake segments ---------- */
+/* JS drops one .fx-wake cell per traversed cell, staggered. */
+.fx-wake {
+  border-top: 3px dashed var(--foam);
+  border-radius: 2px;
+  animation: fx-wake calc(var(--fx-travel) * 0.28) ease-out forwards;
+  opacity: 0;
+}
+@keyframes fx-wake {
+  0%   { opacity: 0;    translate: 0 0; }
+  25%  { opacity: 0.85; }
+  100% { opacity: 0;    translate: 3px -2px; }
+}
+
+/* ---------- sonar ping: expanding rings from origin ---------- */
+.fx-ping-ring {
+  border-radius: 50%;
+  border: 2px solid rgba(232, 163, 61, 0.8);
+  background: radial-gradient(circle, rgba(232, 163, 61, 0.18), transparent 65%);
+  animation: fx-ping-ring 900ms ease-out forwards;
+  opacity: 0;
+}
+.fx-ping-ring.r2 { animation-delay: 180ms; }
+.fx-ping-ring.r3 { animation-delay: 360ms; }
+@keyframes fx-ping-ring {
+  0%   { opacity: 0.9; scale: 0.3; }
+  100% { opacity: 0;   scale: 3.4; }
+}
+
+/* sonar cell resolution: quick amber pulse, then settle to marker */
+.fx-resolve {
+  animation: fx-resolve 480ms ease-out forwards;
+}
+@keyframes fx-resolve {
+  0%   { box-shadow: inset 0 0 0 2px var(--amber); }
+  60%  { box-shadow: inset 0 0 0 2px var(--amber); }
+  100% { box-shadow: inset 0 0 0 2px transparent; }
+}
+
+/* ---------- sunk: hulk settle (the ship-art swap gets .fx-sunk) ---------- */
+.fx-sunk {
+  animation: fx-sunk 1100ms ease-out forwards;
+}
+@keyframes fx-sunk {
+  0%   { rotate: 0deg;   filter: saturate(1) brightness(1); }
+  55%  { rotate: 1.6deg; filter: saturate(0.7) brightness(0.8); }
+  100% { rotate: 2.5deg; filter: saturate(0.35) brightness(0.75); }
+}
+/* smoke puffs above the wreck (JS places 2–3 .fx-smoke nodes) */
+.fx-smoke {
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(92, 104, 101, 0.8), transparent 70%);
+  animation: fx-smoke 1400ms ease-out forwards;
+  opacity: 0;
+}
+@keyframes fx-smoke {
+  0%   { opacity: 0;    scale: 0.5; translate: 0 4px; }
+  25%  { opacity: 0.85; scale: 1; }
+  100% { opacity: 0;    scale: 1.8; translate: 2px -14px; }
+}
+
+/* foam ring closing on the wreck */
+.fx-sunk-foam {
+  border-radius: 50%;
+  border: 2px dashed var(--foam);
+  animation: fx-ring 1200ms ease-out forwards;
+}
+
+/* ---------- board shake (any incoming hit on your water) ---------- */
+.fx-shake {
+  animation: fx-shake 260ms ease-out;
+}
+@keyframes fx-shake {
+  0%, 100% { translate: 0 0; }
+  25%      { translate: 2px -1px; }
+  50%      { translate: -2px 1px; }
+  75%      { translate: 1px 1px; }
+}
+
+/* incoming attack on your board: water spout = ring + white core */
+.fx-incoming {
+  background: radial-gradient(circle, rgba(233, 242, 244, 0.85) 0 18%, rgba(169, 195, 204, 0.4) 45%, transparent 70%);
+  animation: fx-ring var(--fx-impact) ease-out forwards;
+}
+
+/* ---------- beats between sequential impacts ---------- */
+.fx-delay-1 { animation-delay: calc(var(--fx-gap) * 1); }
+.fx-delay-2 { animation-delay: calc(var(--fx-gap) * 2); }
+
+/* ---------- reduced motion: collapse every choreography to a marker flash ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .fx-tracer, .fx-ring, .fx-burst, .fx-flash-small, .fx-jet, .fx-wake,
+  .fx-ping-ring, .fx-resolve, .fx-sunk, .fx-smoke, .fx-sunk-foam,
+  .fx-shake, .fx-incoming {
+    animation: fx-rm var(--fx-flash) ease-out forwards !important;
+    animation-delay: 0ms !important;
+  }
+  @keyframes fx-rm {
+    from { opacity: 0; }
+    to   { opacity: 0.55; }
+  }
+  /* travel-only overlays must not appear at all */
+  .fx-jet { animation-duration: 1ms !important; opacity: 0 !important; }
+}

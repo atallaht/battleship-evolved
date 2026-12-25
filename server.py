@@ -6,6 +6,10 @@ Serves via Unix socket. Stores games as JSON in ./sessions/.
 """
 
 import json
+import secrets
+import re
+import tempfile
+from itertools import combinations
 import os
 import random
 import socket
@@ -27,8 +31,13 @@ SHIP_TYPES = [
     {"name": "Cruiser", "size": 3, "ability": "sonar", "cooldown": 3},
     {"name": "Submarine", "size": 3, "ability": "torpedo", "cooldown": 3},
     {"name": "Destroyer", "size": 2, "ability": "doubletap", "cooldown": 5},
+    {"name": "Frigate", "size": 3, "ability": "seeker", "cooldown": 4},
+    {"name": "Tender", "size": 2, "ability": "spy", "cooldown": 0},
+    {"name": "Cutter", "size": 1, "ability": "range", "cooldown": 0},
+    {"name": "Skiff", "size": 1, "ability": "flare", "cooldown": 0},
 ]
 
+CAPACITY = {16: 18, 24: 24}
 SHIP_BY_NAME = {s["name"]: s for s in SHIP_TYPES}
 
 
@@ -43,8 +52,10 @@ def load_game(game_id):
 def save_game(game_id, state):
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = SESSIONS_DIR / f"{game_id}.json"
-    with open(path, "w") as f:
+    # Snapshot atomically; new saves are owner-only, including during replacement.
+    with tempfile.NamedTemporaryFile(dir=SESSIONS_DIR, mode="w", delete=False) as f:
         json.dump(state, f)
+    os.replace(f.name, path)
 
 
 def create_empty_board(size=BOARD_SIZE):
@@ -85,10 +96,58 @@ def can_place_ship(board, size, x, y, orientation, ignore_ship=None, board_size=
     return True
 
 
-def randomize_board(size=BOARD_SIZE):
+def valid_fleet(board, size):
+    if not isinstance(board, list) or len(board) != size:
+        return False
+    clean = create_empty_board(size)
+    for y, row in enumerate(board):
+        if not isinstance(row, list) or len(row) != size:
+            return False
+        for x, cell in enumerate(row):
+            if cell is None:
+                continue
+            if not isinstance(cell, dict) or cell.get("hit") or not isinstance(cell.get("ship"), str):
+                return False
+            if cell["ship"] not in SHIP_BY_NAME:
+                return False
+            row[x] = {"ship": cell["ship"], "hit": False}
+    ships = extract_ships(board)
+    if not ships or sum(t["size"] for t in ships) > CAPACITY[size]:
+        return False
+    for ship in ships:
+        name, length = ship["name"], ship["size"]
+        x, y = ship["cells"][0]
+        if length != SHIP_BY_NAME[name]["size"]:
+            return False
+        if not any(
+            ship_cells(x, y, length, axis) == ship["cells"]
+            and can_place_ship(clean, length, x, y, axis, board_size=size)
+            for axis in ("horizontal", "vertical")
+        ):
+            return False
+        for i, j in ship["cells"]:
+            clean[j][i] = {"ship": name}
+    return True
+
+
+def randomize_board(size=BOARD_SIZE, enemy=False):
     board = create_empty_board(size)
     ships = []
-    for ship_type in SHIP_TYPES:
+    roster = SHIP_TYPES
+    if size == 16:
+        # The default includes all legacy weapons. The computer can field other combinations.
+        if enemy:
+            roster = random.choice(
+                [
+                    group
+                    for count in range(1, len(SHIP_TYPES) + 1)
+                    for group in combinations(SHIP_TYPES, count)
+                    if sum(t["size"] for t in group) == CAPACITY[size]
+                ]
+            )
+        else:
+            roster = SHIP_TYPES[:5] + [SHIP_BY_NAME["Cutter"]]
+    for ship_type in roster:
         placed = False
         attempts = 0
         while not placed and attempts < 2000:
@@ -114,12 +173,62 @@ def randomize_board(size=BOARD_SIZE):
             ships.append(ship)
             placed = True
         if not placed:
-            return randomize_board(size)
+            return randomize_board(size, enemy)
     return board, ships
 
 
-def new_game(mode="solo", debug=False, board_size=BOARD_SIZE, player_board_input=None):
+PERKS = {
+    "optics": (1, ()),
+    "silent": (1, ("spy",)),
+    "reserve": (1, ("range", "flare")),
+    "last": (1, ()),
+    "extended": (2, ("torpedo",)),
+    "deep": (2, ("sonar",)),
+    "smart": (2, ("seeker",)),
+    "wolfpack": (2, ("spy",)),
+    "rapid": (3, ("airstrike", "broadside", "torpedo", "seeker", "doubletap")),
+    "hunter": (3, ()),
+}
+
+
+def valid_perks(perks, ships):
+    if (
+        not isinstance(perks, list)
+        or len(perks) > 3
+        or not all(isinstance(k, str) and k in PERKS for k in perks)
+    ):
+        return False
+    available = {t["ability"] for t in ships}
+    return (
+        len(set(perks)) == len(perks)
+        and sum(PERKS[k][0] for k in perks) <= 3
+        and all(not PERKS[k][1] or available.intersection(PERKS[k][1]) for k in perks)
+    )
+
+
+def pick_perks(ships):
+    return random.choice(
+        [
+            list(p)
+            for n in (1, 2, 3)
+            for p in combinations(PERKS, n)
+            if sum(PERKS[k][0] for k in p) == 3 and valid_perks(list(p), ships)
+        ]
+    )
+
+
+def equip(station, perks):
+    station["perks"] = perks or []
+    station["uses"] = {}
+    station["bonus"] = False
+
+
+def new_game(
+    mode="solo", debug=False, board_size=BOARD_SIZE, player_board_input=None, perks=None, matched=False
+):
     game_id = str(uuid.uuid4())[:8]
+    while (SESSIONS_DIR / f"{game_id}.json").exists():
+        game_id = str(uuid.uuid4())[:8]
     state = {
         "id": game_id,
         "mode": mode,
@@ -127,7 +236,9 @@ def new_game(mode="solo", debug=False, board_size=BOARD_SIZE, player_board_input
         "debug": debug,
         "game_started": False,
         "winner": None,
-        "status": "Waiting for opponent." if mode == "pvp" else "Your turn. Click the enemy board to fire, or select an ability.",
+        "status": "Waiting for opponent."
+        if mode == "pvp"
+        else "Your turn. Click the enemy board to fire, or select an ability.",
         "current_side": "host",
         "guest_accessed_at": None,
         "guest_ready": False,
@@ -163,7 +274,7 @@ def new_game(mode="solo", debug=False, board_size=BOARD_SIZE, player_board_input
             player_ships = extract_ships(player_board)
         else:
             player_board, player_ships = randomize_board(board_size)
-        enemy_board, enemy_ships = randomize_board(board_size)
+        enemy_board, enemy_ships = randomize_board(board_size, enemy=True)
         state["player_board"] = player_board
         state["player_ships"] = player_ships
         state["enemy_board"] = enemy_board
@@ -173,7 +284,19 @@ def new_game(mode="solo", debug=False, board_size=BOARD_SIZE, player_board_input
         state["game_started"] = True
         state["status"] = "Your turn. Click the enemy board to fire, or select an ability."
 
-    save_game(game_id, state)
+    actor = state if mode == "solo" else state["players"]["host"]
+    if perks is not None and not valid_perks(
+        perks, get_ships(state, "player" if mode == "solo" else "host") or []
+    ):
+        return None
+    equip(actor, perks)
+    if mode == "solo":
+        state["cpu"] = {}
+        equip(state["cpu"], pick_perks(enemy_ships))
+    elif perks is not None:
+        actor["key"] = secrets.token_urlsafe(32)
+    if not matched:
+        save_game(game_id, state)
     return state
 
 
@@ -190,16 +313,18 @@ def extract_ships(board):
     for name, data in ships.items():
         size = len(data["cells"])
         spec = SHIP_BY_NAME.get(name, {})
-        out.append({
-            "name": name,
-            "size": size,
-            "ability": spec.get("ability"),
-            "max_cooldown": spec.get("cooldown", 0),
-            "cells": sorted(data["cells"]),
-            "hits": 0,
-            "sunk": False,
-            "cooldown": 0,
-        })
+        out.append(
+            {
+                "name": name,
+                "size": size,
+                "ability": spec.get("ability"),
+                "max_cooldown": spec.get("cooldown", 0),
+                "cells": sorted(data["cells"]),
+                "hits": 0,
+                "sunk": False,
+                "cooldown": 0,
+            }
+        )
     return out
 
 
@@ -253,25 +378,8 @@ def basic_strike(state, side, x, y):
 
 
 def airstrike(state, side, x, y):
-    opponent = "guest" if side == "host" else "host"
-    board = state["players"][opponent]["board"]
-    ships = state["players"][opponent]["ships"]
-    results = []
-    results.append(strike_cell(board, ships, x, y))
-    neighbors = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]
-    random.shuffle(neighbors)
-    picked = 0
-    for nx, ny in neighbors:
-        if picked >= 2:
-            break
-        if not in_bounds(nx, ny, state["board_size"]):
-            continue
-        cell = board_at(board, nx, ny)
-        if cell and cell.get("hit"):
-            continue
-        results.append(strike_cell(board, ships, nx, ny))
-        picked += 1
-    return results
+    _, board, ships, _ = stations(state, side)
+    return area_strike(board, ships, x, y)
 
 
 def broadside(state, side, x, y, direction):
@@ -289,50 +397,176 @@ def broadside(state, side, x, y, direction):
     return True
 
 
-def torpedo_run(state, side, x, y, direction):
-    opponent = "guest" if side == "host" else "host"
-    board = state["players"][opponent]["board"]
-    ships = state["players"][opponent]["ships"]
-    dx, dy = direction["x"], direction["y"]
-    for i in range(4):
-        nx, ny = x + dx * i, y + dy * i
-        if not in_bounds(nx, ny, state["board_size"]):
-            if i > 0:
-                px, py = x + dx * (i - 1), y + dy * (i - 1)
-                cell = board_at(board, px, py)
-                if cell is None:
-                    set_board(board, px, py, {"hit": True})
-            return
-        cell = board_at(board, nx, ny)
-        if cell and cell.get("ship") and not cell.get("hit"):
-            strike_cell(board, ships, nx, ny)
-            return
-    ex, ey = x + dx * 3, y + dy * 3
-    if in_bounds(ex, ey, state["board_size"]):
-        cell = board_at(board, ex, ey)
-        if cell is None:
-            set_board(board, ex, ey, {"hit": True})
+def torpedo_run(board, ships, x, y, direction, board_size, length=4):
+    # A run tests every cell it crosses. strike_cell records misses, ignores
+    # previously tested cells and damages only the first fresh hull segment.
+    for i in range(length):
+        nx, ny = x + direction["x"] * i, y + direction["y"] * i
+        if not in_bounds(nx, ny, board_size):
+            break
+        if strike_cell(board, ships, nx, ny) in ("hit", "sunk"):
+            break
 
 
 def sonar(state, side, x, y):
-    if state["mode"] == "pvp":
-        opponent = "guest" if side == "host" else "host"
-        target_board = state["players"][opponent]["board"]
-        intel = state["players"][side]["intel"]
+    actor, board, _, intel = stations(state, side)
+    deep = "deep" in actor.get("perks", [])
+    radius = 2 if deep else 1
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if abs(dx) + abs(dy) <= 2:
+                observe(board, intel, x + dx, y + dy, True)
+
+
+def stations(state, side):
+    if side == "enemy":
+        return state.setdefault("cpu", {}), state["player_board"], state["player_ships"], state["enemy_intel"]
+    if state["mode"] == "solo":
+        return state, state["enemy_board"], state["enemy_ships"], state["player_intel"]
+    actor = state["players"][side]
+    foe = state["players"]["guest" if side == "host" else "host"]
+    return actor, foe["board"], foe["ships"], actor["intel"]
+
+
+def observe(board, intel, x, y, water=False):
+    if not in_bounds(x, y, len(board)):
+        return
+    cell = board[y][x] or {}
+    if not cell.get("hit") and (water or cell.get("ship")):
+        intel[f"{x},{y}"] = "ship" if cell.get("ship") else "empty"
+
+
+def move_spy(station, board, intel, x, y, unit="spy"):
+    sub = station.get(unit)
+    distance = max if "silent" in station.get("perks", []) else sum
+    if sub and (sub["moved"] or distance([abs(x - sub["x"]), abs(y - sub["y"])]) != 1):
+        return
+    station[unit] = {"x": x, "y": y, "moved": True}
+    observe(board, intel, x, y)
+
+
+def finish_patrol(state, side):
+    tender = ship_by_ability(state, side, "spy")
+    if not tender or tender["sunk"]:
+        return
+    station, board, _, intel = stations(state, side)
+    patrol(station, board, intel, "spy", tender["cells"][0])
+    if "wolfpack" in station.get("perks", []):
+        patrol(station, board, intel, "wing", tender["cells"][-1])
+
+
+def patrol(station, board, intel, unit, origin):
+    sub = station.get(unit)
+    if not sub:
+        move_spy(station, board, intel, *origin, unit)
+    elif not sub["moved"]:
+        # Sweep alternate rows, reserving column zero for the return leg.
+        x, y = sub["x"], sub["y"]
+        if x == 0:
+            x, y = (0, y - 1) if y else (1, 0)
+        elif y % 2 == 0:
+            x, y = (x + 1, y) if x < len(board) - 1 else (x, y + 1)
+        elif x > 1 or y == len(board) - 1:
+            x -= 1
+        else:
+            y += 1
+        move_spy(station, board, intel, x, y, unit)
+    station[unit]["moved"] = False
+
+
+def opposing(side):
+    return {"host": "guest", "guest": "host", "player": "enemy", "enemy": "player"}[side]
+
+
+def report_loss(state, side):
+    station, board, _, intel = stations(state, side)
+    if (
+        "last" not in station.get("perks", [])
+        or station["uses"].get("last")
+        or not any(t["sunk"] for t in get_ships(state, side))
+    ):
+        return
+    station["uses"]["last"] = 1
+    contacts = [
+        (x, y)
+        for y, row in enumerate(board)
+        for x, c in enumerate(row)
+        if c and c.get("ship") and not c["hit"] and f"{x},{y}" not in intel
+    ]
+    if contacts:
+        observe(board, intel, *random.choice(contacts))
+
+
+def fire_basic(state, side, x, y):
+    actor, board, fleet, intel = stations(state, side)
+    result = strike_cell(board, fleet, x, y)
+    if not result:
+        return None
+    perks = actor.get("perks", [])
+    actor["bonus"] = (
+        "hunter" in perks and not actor.get("bonus") and result in ("hit", "sunk") and not all_sunk(fleet)
+    )
+    if "optics" in perks and result == "miss" and actor["uses"].get("optics", 0) < 3:
+        actor["uses"]["optics"] = actor["uses"].get("optics", 0) + 1
+        choices = [
+            (i, j)
+            for i, j in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+            if in_bounds(i, j, len(board)) and not (board[j][i] or {}).get("hit") and f"{i},{j}" not in intel
+        ]
+        if choices:
+            observe(board, intel, *random.choice(choices), water=True)
+    return result
+
+
+def special(state, side, action, x, y, unit=0):
+    station, board, ships, intel = stations(state, side)
+    if action == "spy":
+        if type(unit) == int and (unit == 0 or (unit == 1 and "wolfpack" in station.get("perks", []))):
+            move_spy(station, board, intel, x, y, "wing" if unit else "spy")
+        return  # Free move; the ordinary attack still belongs to this player.
+    if action == "seeker":
+        cross = [(x, y), (x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)]
+        contacts = [
+            (i, j)
+            for i, j in cross
+            if in_bounds(i, j, len(board))
+            and board[j][i]
+            and board[j][i].get("ship")
+            and not board[j][i].get("hit")
+        ]
+        if not contacts and "smart" in station.get("perks", []):
+            contacts = [
+                (i, j)
+                for i, j in [(x, y - 2), (x + 2, y), (x, y + 2), (x - 2, y)]
+                if in_bounds(i, j, len(board))
+                and board[j][i]
+                and board[j][i].get("ship")
+                and not board[j][i]["hit"]
+            ]
+        strike_cell(board, ships, *(contacts[0] if contacts else (x, y)))
+        for i, j in contacts[1:]:
+            observe(board, intel, i, j)
+        put_on_cooldown(state, side, action)
     else:
-        target_board = state["enemy_board"]
-        intel = state["player_intel"]
-    for dy in range(-1, 2):
-        for dx in range(-1, 2):
-            nx, ny = x + dx, y + dy
-            if not in_bounds(nx, ny, state["board_size"]):
-                continue
-            cell = board_at(target_board, nx, ny)
-            key = f"{nx},{ny}"
-            if cell and cell.get("ship") and not cell.get("hit"):
-                intel[key] = "ship"
-            elif cell is None or (cell and not cell.get("ship") and not cell.get("hit")):
-                intel[key] = "empty"
+        if action == "range":
+            if strike_cell(board, ships, x, y) is None:
+                return
+            observe(board, intel, x, y - 1, water=True)
+        elif action == "flare":
+            for i in (x, x + 1):
+                for j in (y, y + 1):
+                    observe(board, intel, i, j, water=True)
+        uses = station.setdefault("uses", {})
+        uses[action] = uses.get(action, 0) + 1
+        ship_by_ability(state, side, action)["spent"] = uses[action] >= (
+            2 if "reserve" in station.get("perks", []) else 1
+        )
+    if side == "enemy":
+        return
+    if state["mode"] == "solo":
+        end_solo_action(state)
+    else:
+        end_player_action(state, side)
 
 
 def get_ships(state, side):
@@ -355,7 +589,12 @@ def ship_by_ability(state, side, ability):
 
 def can_use_ability(state, side, ability):
     ship = ship_by_ability(state, side, ability)
-    return ship and not ship["sunk"] and (state["debug"] or ship.get("cooldown", 0) <= 0)
+    return (
+        ship
+        and not ship["sunk"]
+        and not ship.get("spent")
+        and (state["debug"] or ship.get("cooldown", 0) <= 0)
+    )
 
 
 def put_on_cooldown(state, side, ability):
@@ -364,6 +603,8 @@ def put_on_cooldown(state, side, ability):
     ship = ship_by_ability(state, side, ability)
     if ship:
         ship["cooldown"] = ship.get("max_cooldown", 0)
+        if ability in PERKS["rapid"][1] and "rapid" in stations(state, side)[0].get("perks", []):
+            ship["cooldown"] = max(2, ship["cooldown"] - 1)
 
 
 def decrement_cooldowns(state, side):
@@ -391,6 +632,8 @@ def end_player_action(state, side):
     if state["winner"]:
         return
 
+    finish_patrol(state, side)
+    state["players"][side]["double_tap_pending"] = 0
     decrement_cooldowns(state, side)
     state["action_mode"] = "basic"
     state["double_tap_pending"] = 0
@@ -407,55 +650,115 @@ def end_player_action(state, side):
     switch_turn(state)
 
 
+def cpu_target(state):
+    # Aim only from confirmed shots and private intel. No access to hidden hulls.
+    intel = state["enemy_intel"]
+    n = state["board_size"]
+    shots = set(state["computer_shots"])
+    known = [tuple(map(int, k.split(","))) for k, v in intel.items() if v == "ship" and k not in shots]
+    if known:
+        return random.choice(known)
+    queue = state["computer_target_queue"]
+    while queue:
+        x, y = queue.pop()
+        key = f"{x},{y}"
+        if key not in shots and intel.get(key) != "empty":
+            return x, y
+    free = [(x, y) for y in range(n) for x in range(n) if f"{x},{y}" not in shots]
+    return random.choice([(x, y) for x, y in free if intel.get(f"{x},{y}") != "empty"] or free)
+
+
+def cpu_attack(state, action, x, y):
+    actor, board, ships, intel = stations(state, "enemy")
+    size = len(board)
+    if action == "basic":
+        fire_basic(state, "enemy", x, y)
+    elif action == "torpedo":
+        direction = random.choice(
+            [{"x": 1 if x < size // 2 else -1, "y": 0}, {"x": 0, "y": 1 if y < size // 2 else -1}]
+        )
+        torpedo_run(board, ships, x, y, direction, size, 6 if "extended" in actor.get("perks", []) else 4)
+        put_on_cooldown(state, "enemy", action)
+    elif action == "sonar":
+        sonar(state, "enemy", x, y)
+        put_on_cooldown(state, "enemy", action)
+    elif action == "airstrike":
+        area_strike(board, ships, x, y)
+        put_on_cooldown(state, "enemy", action)
+    elif action == "broadside":
+        for i in range(3):
+            strike_cell(board, ships, x + i * (1 if x < size // 2 else -1), y)
+        put_on_cooldown(state, "enemy", action)
+    elif action == "doubletap":
+        strike_cell(board, ships, x, y)
+        if not all_sunk(ships):
+            state["computer_shots"].append(f"{x},{y}")
+            tx, ty = cpu_target(state)
+            state["computer_shots"].pop()
+            strike_cell(board, ships, tx, ty)
+        put_on_cooldown(state, "enemy", action)
+    else:
+        special(state, "enemy", action, x, y)
+    shots = set(state["computer_shots"])
+    hit = False
+    for j, row in enumerate(board):
+        for i, cell in enumerate(row):
+            key = f"{i},{j}"
+            if not cell or not cell.get("hit") or key in shots:
+                continue
+            state["computer_shots"].append(key)
+            if cell.get("ship"):
+                hit = True
+                for a, b in [(i, j - 1), (i, j + 1), (i + 1, j), (i - 1, j)]:
+                    if in_bounds(a, b, size):
+                        state["computer_target_queue"].append([a, b])
+    return hit
+
+
 def computer_turn(state):
     if state["winner"]:
         return
-
-    shots = state["computer_shots"]
-    queue = state["computer_target_queue"]
-
-    x, y = None, None
-    while queue:
-        candidate = queue.pop()
-        key = f"{candidate[0]},{candidate[1]}"
-        if key not in shots:
-            x, y = candidate
-            break
-
-    if x is None:
-        while True:
-            x, y = random.randrange(state["board_size"]), random.randrange(state["board_size"])
-            key = f"{x},{y}"
-            if key not in shots:
-                break
-
-    shots.append(f"{x},{y}")
-    result = strike_cell(state["player_board"], state["player_ships"], x, y)
-
-    if result == "hit":
-        for d in [(0, -1), (0, 1), (-1, 0), (1, 0)]:
-            nx, ny = x + d[0], y + d[1]
-            key = f"{nx},{ny}"
-            if in_bounds(nx, ny, state["board_size"]) and key not in shots:
-                queue.append([nx, ny])
-
-    if result == "sunk":
-        state["computer_target_queue"] = []
-
+    actor = state.setdefault("cpu", {})
+    perks = actor.get("perks", [])
+    turn = actor["turn"] = actor.get("turn", 0) + 1
+    choices = []
+    if turn > 1:
+        for perk, abilities in [
+            ("smart", ["seeker"]),
+            ("extended", ["torpedo"]),
+            ("reserve", ["range", "flare"]),
+            ("rapid", PERKS["rapid"][1]),
+            ("deep", ["sonar"]),
+        ]:
+            if perk in perks:
+                choices.extend(abilities)
+    action = next((a for a in choices if can_use_ability(state, "enemy", a)), "basic")
+    hit = cpu_attack(state, action, *cpu_target(state))
+    if actor.get("bonus"):
+        cpu_attack(state, "basic", *cpu_target(state))
+    tender = ship_by_ability(state, "enemy", "spy")
+    if tender and not tender["sunk"] and "silent" in perks:
+        for unit in ("spy", "wing"):
+            sub = actor.get(unit)
+            if not sub:
+                continue
+            x, y = sub["x"], sub["y"]
+            n = state["board_size"]
+            move_spy(
+                actor,
+                state["player_board"],
+                state["enemy_intel"],
+                x + (1 if x < n - 1 else -1),
+                y + (1 if y < n - 1 else -1),
+                unit,
+            )
+    finish_patrol(state, "enemy")
+    report_loss(state, "player")
     decrement_cooldowns(state, "enemy")
-
     if all_sunk(state["player_ships"]):
-        state["winner"] = "computer"
-        state["status"] = "Computer wins! Your fleet is destroyed."
-        state["game_started"] = False
+        state.update(winner="computer", status="Computer wins! Your fleet is destroyed.", game_started=False)
         return
-
-    if result == "miss":
-        state["player_turn"] = True
-        state["status"] = "Computer missed. Your turn."
-    else:
-        state["status"] = f"Computer {result} your ship. Your turn."
-        state["player_turn"] = True
+    state.update(player_turn=True, status="Computer hit your ship. Your turn." if hit else "Your turn.")
 
 
 def handle_action(state, payload, side):
@@ -483,7 +786,7 @@ def handle_action(state, payload, side):
     x = payload.get("x")
     y = payload.get("y")
 
-    if not isinstance(x, int) or not isinstance(y, int) or not in_bounds(x, y, state["board_size"]):
+    if type(x) is not int or type(y) is not int or not in_bounds(x, y, state["board_size"]):
         state["status"] = "Coordinates out of bounds."
         return state
 
@@ -492,12 +795,23 @@ def handle_action(state, payload, side):
     if state["mode"] == "pvp" and state["players"][side].get("target_mode"):
         return state
 
-    if action == "basic":
-        if state["mode"] == "pvp":
-            result = basic_strike(state, side, x, y)
-        else:
-            result = strike_cell(state["enemy_board"], state["enemy_ships"], x, y)
+    actor = side if state["mode"] == "pvp" else "player"
+    station = state["players"][side] if state["mode"] == "pvp" else state
+    if station.get("bonus") and action != "basic":
+        return state
+    if station.get("double_tap_pending") == 1 and action != "doubletap":
+        return state
+    if action in ("seeker", "spy", "flare", "range"):
+        if not can_use_ability(state, actor, action):
+            return state
+        special(state, actor, action, x, y, payload.get("unit", 0))
+    elif action == "basic":
+        result = fire_basic(state, actor, x, y)
         if result is None:
+            return state
+        if station["bonus"]:
+            report_loss(state, opposing(actor))
+            save_game(state["id"], state)
             return state
         if state["mode"] == "pvp":
             end_player_action(state, side)
@@ -551,12 +865,16 @@ def handle_action(state, payload, side):
             result = basic_strike(state, side, x, y)
             if result is None:
                 return state
-            state["players"][side]["double_tap_pending"] = state["players"][side].get("double_tap_pending", 0) + 1
+            state["players"][side]["double_tap_pending"] = (
+                state["players"][side].get("double_tap_pending", 0) + 1
+            )
             if state["players"][side]["double_tap_pending"] >= 2:
                 put_on_cooldown(state, side, "doubletap")
                 end_player_action(state, side)
             else:
-                state["status"] = f"Double Tap: shot {state['players'][side]['double_tap_pending']}/2. Fire again."
+                state["status"] = (
+                    f"Double Tap: shot {state['players'][side]['double_tap_pending']}/2. Fire again."
+                )
                 if all_sunk(state["players"]["guest" if side == "host" else "host"]["ships"]):
                     state["winner"] = side
                     state["game_started"] = False
@@ -577,7 +895,13 @@ def handle_action(state, payload, side):
                     state["status"] = "You win! All enemy ships destroyed."
                     state["game_started"] = False
 
-    if state["mode"] == "solo" and not state["player_turn"] and state["game_started"] and not state["target_mode"]:
+    report_loss(state, opposing(side if state["mode"] == "pvp" else "player"))
+    if (
+        state["mode"] == "solo"
+        and not state["player_turn"]
+        and state["game_started"]
+        and not state["target_mode"]
+    ):
         computer_turn(state)
 
     save_game(state["id"], state)
@@ -586,21 +910,18 @@ def handle_action(state, payload, side):
 
 # Solo compatibility wrappers
 def airstrike_solo(state, x, y):
-    results = []
-    results.append(strike_cell(state["enemy_board"], state["enemy_ships"], x, y))
-    neighbors = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]
-    random.shuffle(neighbors)
-    picked = 0
-    for nx, ny in neighbors:
-        if picked >= 2:
-            break
-        if not in_bounds(nx, ny, state["board_size"]):
-            continue
-        cell = board_at(state["enemy_board"], nx, ny)
-        if cell and cell.get("hit"):
-            continue
-        results.append(strike_cell(state["enemy_board"], state["enemy_ships"], nx, ny))
-        picked += 1
+    return airstrike(state, "player", x, y)
+
+
+def area_strike(board, ships, x, y):
+    results = [strike_cell(board, ships, x, y)]
+    neighbors = [
+        (a, b)
+        for a, b in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+        if in_bounds(a, b, len(board)) and not (board[b][a] or {}).get("hit")
+    ]
+    for a, b in random.sample(neighbors, min(2, len(neighbors))):
+        results.append(strike_cell(board, ships, a, b))
     return results
 
 
@@ -611,6 +932,7 @@ def put_on_cooldown_solo(state, ability):
 def end_solo_action(state):
     if state["winner"]:
         return
+    finish_patrol(state, "player")
     decrement_cooldowns(state, "player")
     state["action_mode"] = "basic"
     state["double_tap_pending"] = 0
@@ -674,11 +996,21 @@ def handle_direction(state, payload, side):
             put_on_cooldown_solo(state, "broadside")
     elif ability == "torpedo":
         if state["mode"] == "pvp":
-            torpedo_run(state, side, x, y, direction)
-            put_on_cooldown(state, side, "torpedo")
+            target = state["players"]["guest" if side == "host" else "host"]
+            board, ships = target["board"], target["ships"]
         else:
-            torpedo_run_solo(state, x, y, direction)
-            put_on_cooldown_solo(state, "torpedo")
+            board, ships = state["enemy_board"], state["enemy_ships"]
+        actor = stations(state, side or "player")[0]
+        torpedo_run(
+            board,
+            ships,
+            x,
+            y,
+            direction,
+            state["board_size"],
+            6 if "extended" in actor.get("perks", []) else 4,
+        )
+        put_on_cooldown(state, side if state["mode"] == "pvp" else "player", "torpedo")
 
     if state["mode"] == "pvp":
         state["players"][side]["target_mode"] = None
@@ -687,6 +1019,7 @@ def handle_direction(state, payload, side):
         state["target_mode"] = None
         end_solo_action(state)
 
+    report_loss(state, opposing(side if state["mode"] == "pvp" else "player"))
     if state["mode"] == "solo" and not state["player_turn"] and state["game_started"]:
         computer_turn(state)
 
@@ -706,28 +1039,6 @@ def broadside_solo(state, x, y, direction):
     return True
 
 
-def torpedo_run_solo(state, x, y, direction):
-    dx, dy = direction["x"], direction["y"]
-    for i in range(4):
-        nx, ny = x + dx * i, y + dy * i
-        if not in_bounds(nx, ny, state["board_size"]):
-            if i > 0:
-                px, py = x + dx * (i - 1), y + dy * (i - 1)
-                cell = board_at(state["enemy_board"], px, py)
-                if cell is None:
-                    set_board(state["enemy_board"], px, py, {"hit": True})
-            return
-        cell = board_at(state["enemy_board"], nx, ny)
-        if cell and cell.get("ship") and not cell.get("hit"):
-            strike_cell(state["enemy_board"], state["enemy_ships"], nx, ny)
-            return
-    ex, ey = x + dx * 3, y + dy * 3
-    if in_bounds(ex, ey, state["board_size"]):
-        cell = board_at(state["enemy_board"], ex, ey)
-        if cell is None:
-            set_board(state["enemy_board"], ex, ey, {"hit": True})
-
-
 def sanitize_state(state, side=None):
     """Return a clean copy for the frontend. Hides enemy ship positions."""
     out = {
@@ -741,6 +1052,13 @@ def sanitize_state(state, side=None):
     }
 
     if state["mode"] == "pvp":
+        if state.get("matched"):
+            out.update(
+                matched=True,
+                closed=state["closed"],
+                names={k: v["name"] for k, v in state["players"].items()},
+                chat=state["chat"],
+            )
         out["current_side"] = state["current_side"]
         out["your_side"] = side
         out["guest_accessed_at"] = state.get("guest_accessed_at")
@@ -757,7 +1075,11 @@ def sanitize_state(state, side=None):
         out["your_ships"] = state["players"][side]["ships"] or []
         out["your_intel"] = state["players"][side]["intel"]
         opponent_board = state["players"][opponent]["board"]
-        out["enemy_board"] = (opponent_board if state["debug"] else scrub_board(opponent_board)) if opponent_board else create_empty_board(state["board_size"])
+        out["enemy_board"] = (
+            (opponent_board if state["debug"] else scrub_board(opponent_board))
+            if opponent_board
+            else create_empty_board(state["board_size"])
+        )
         out["enemy_ships"] = state["players"][opponent]["ships"] or []
         out["target_mode"] = state["players"][side].get("target_mode")
         out["double_tap_pending"] = state["players"][side].get("double_tap_pending", 0)
@@ -774,18 +1096,38 @@ def sanitize_state(state, side=None):
         out["enemy_ships"] = state["enemy_ships"]
         out["player_intel"] = state["player_intel"]
 
+    station = state["players"][side] if state["mode"] == "pvp" else state
+    tender = ship_by_ability(state, side or "player", "spy")
+    out["spy"] = station.get("spy") if tender and not tender["sunk"] else None
+    if state.get("matched") and not state["game_started"] and not state["winner"]:
+        out["enemy_ships"] = []
+    out["perks"] = station.get("perks", [])
+    out["uses"] = station.get("uses", {})
+    out["bonus"] = station.get("bonus", False)
+    out["wing"] = station.get("wing") if tender and not tender["sunk"] else None
+    if not state["debug"] and not state["winner"]:
+        # No coordinates, class list, cooldowns or private reconnaissance under fog.
+        out["enemy_ships"] = [{"hits": t["hits"], "sunk": t["sunk"]} for t in out["enemy_ships"]]
+    elif state.get("matched") or state.get("cpu") or any("key" in p for p in state["players"].values()):
+        out["enemy_ships"] = [
+            {k: t[k] for k in ("name", "size", "cells", "hits", "sunk")} for t in out["enemy_ships"]
+        ]
     return out
 
 
 def scrub_board(board):
     """Return board with unhit ship cells hidden (set to None)."""
-    return [[None if (cell and cell.get("ship") and not cell.get("hit")) else cell for cell in row] for row in board]
+    return [
+        [None if (cell and cell.get("ship") and not cell.get("hit")) else cell for cell in row]
+        for row in board
+    ]
 
 
 def send_json(conn, status_code, data):
     body = json.dumps(data).encode()
     headers = (
         f"HTTP/1.1 {status_code}\r\n"
+        "Cache-Control: private, no-store\r\n"
         "Content-Type: application/json\r\n"
         f"Content-Length: {len(body)}\r\n"
         "Connection: close\r\n\r\n"
@@ -807,11 +1149,11 @@ def parse_request(conn):
         if b"\r\n\r\n" in data:
             break
     if not data:
-        return None, None, None
+        return None, None, None, None
     header_lines = data.split(b"\r\n")
     first = header_lines[0].decode().split()
     if len(first) < 3:
-        return None, None, None
+        return None, None, None, None
     method, path, _ = first[0], first[1], first[2]
 
     headers = {}
@@ -834,102 +1176,234 @@ def parse_request(conn):
                 break
             body += chunk
 
-    return method, path, body
+    return method, path, body, headers.get("x-seat", "")
 
 
-def route(method, path, body):
+# Single socket worker serializes pairing and fleet commits. Tickets are private
+# bearer values, never in the URL. Only paired games are written to disk.
+TICKETS = {}
+
+
+def clean_text(value, limit):
+    if not isinstance(value, str) or not value.isprintable():
+        return ""
+    value = value.strip()
+    return value if len(value) <= limit else ""
+
+
+def search_match(data):
+    ticket = data.get("ticket")
+    size = data.get("board_size")
+    name = clean_text(data.get("name"), 20)
+    if (
+        not isinstance(ticket, str)
+        or not re.fullmatch("[a-f0-9]{48}", ticket)
+        or type(size) != int
+        or size not in CAPACITY
+        or not name
+    ):
+        return 400, {"error": "Enter a name (1–20 characters) and choose a chart."}
+    now = time.monotonic()
+    for k in list(TICKETS):
+        if now > TICKETS[k]["expires"]:
+            del TICKETS[k]
+    entry = TICKETS.get(ticket)
+    if not entry and len(TICKETS) >= 500:
+        return 429, {"error": "Queue full. Please retry shortly."}
+    if data.get("cancel"):
+        if entry and entry.get("game"):
+            state = load_game(entry["game"])
+            if state and not state["game_started"] and not state["winner"]:
+                state["closed"] = True
+                save_game(state["id"], state)
+        TICKETS[ticket] = {"cancelled": True, "expires": now + 25}
+        return 200, {"phase": "cancelled"}
+    if entry and entry.get("cancelled"):
+        return 200, {"phase": "cancelled"}
+    if not entry:
+        entry = TICKETS[ticket] = {"name": name, "size": size}
+    if not entry.get("game"):
+        entry["expires"] = now + 18
+        rival = next(
+            (
+                v
+                for v in TICKETS.values()
+                if v is not entry and v.get("size") == entry["size"] and not v.get("game")
+            ),
+            None,
+        )
+        if not rival:
+            return 200, {"phase": "search"}
+        state = new_game("pvp", board_size=entry["size"], matched=True)
+        state.update(matched=True, chat=[], closed=False, status="Build your fleet.")
+        for side, slot in [("host", rival), ("guest", entry)]:
+            state["players"][side].update(key=secrets.token_urlsafe(32), name=slot["name"])
+            slot.update(game=state["id"], side=side, expires=now + 120)
+        save_game(state["id"], state)
+    state = load_game(entry["game"])
+    side = entry["side"]
+    if not state or state.get("closed"):
+        return 200, {"phase": "cancelled"}
+    return 200, {
+        "phase": "paired",
+        "seat": state["players"][side]["key"],
+        "game": sanitize_state(state, side),
+    }
+
+
+def match_update(state, side, op, data):
+    actor = state["players"][side]
+    if state.get("closed") or state["winner"]:
+        return 409, {"error": "Match closed."}
+    if op == "chat":
+        text = clean_text(data.get("text"), 240)
+        if not text:
+            return 400, {"error": "Enter a message of up to 240 characters."}
+        now = time.time()
+        if now - actor.get("said", 0) < 0.6:
+            return 429, {"error": "Pause a moment before sending."}
+        actor["said"] = now
+        seq = state["chat"][-1]["seq"] + 1 if state["chat"] else 1
+        state["chat"] = (state["chat"] + [dict(seq=seq, side=side, text=text)])[-60:]
+    elif state["game_started"]:
+        return 409, {"error": "Battle underway."}
+    elif op == "leave":
+        state["closed"] = True
+    elif op == "ready":
+        if actor["joined"]:
+            return 409, {"error": "Fleet already locked."}
+        board = data.get("player_board")
+        perks = data.get("perks", [])
+        if not valid_fleet(board, state["board_size"]):
+            return 400, {"error": "Check fleet and spacing."}
+        ships = extract_ships(board)
+        if not valid_perks(perks, ships):
+            return 400, {"error": "Check doctrine and hull requirements."}
+        actor.update(board=board, ships=ships, joined=True)
+        equip(actor, perks)
+        if all(p["joined"] for p in state["players"].values()):
+            state.update(game_started=True, guest_ready=True, status="Battle stations.")
+    save_game(state["id"], state)
+    if op == "chat":
+        return 200, {"chat": state["chat"]}
+    return 200, {"game": sanitize_state(state, side)}
+
+
+def route(method, path, body, seat=""):
     side = None
     if "?" in path:
         path, query = path.split("?", 1)
-        params = {k: v for k, v in (p.split("=") for p in query.split("&") if "=" in p)}
+        params = {k: v for k, v in (p.split("=", 1) for p in query.split("&") if "=" in p)}
         side = params.get("side")
 
-    if method == "POST" and path == "/api/games":
+    if side not in (None, "host", "guest"):
+        return 400, {"error": "Invalid side"}
+    if method == "POST":
         try:
-            payload = json.loads(body or "{}")
-        except json.JSONDecodeError:
-            payload = {}
+            data = json.loads(body or "{}")
+        except (UnicodeError, ValueError):
+            return 400, {"error": "Invalid body"}
+        if not isinstance(data, dict):
+            return 400, {"error": "Invalid body"}
+        if path == "/api/games/match":
+            return search_match(data)
+    # Authenticate the same game object that the route will read or mutate.
+    if path.startswith("/api/games/"):
+        parts = path.split("/")
+        if len(parts) != (4 if method == "GET" else 5) or not re.fullmatch("[a-f0-9]{8}", parts[3]):
+            return 404, {"error": "Game not found"}
+        game = load_game(parts[3])
+        if not game:
+            return 404, {"error": "Game not found"}
+        if game["mode"] == "pvp":
+            if game.get("matched") and not side:
+                return 403, {"error": "Seat required"}
+            key = game["players"].get(side, {}).get("key")
+            if key and (not seat.isascii() or not secrets.compare_digest(key, seat)):
+                return 403, {"error": "Use your original browser"}
+            if game.get("matched") and method == "POST" and parts[-1] in ("leave", "ready", "chat"):
+                return match_update(game, side, parts[-1], data)
+            if game.get("matched") and parts[-1] in ("join", "access"):
+                return 403, {"error": "Match reserved"}
+    if method == "POST" and path == "/api/games":
+        payload = data
+        if not isinstance(payload, dict):
+            return 400, {"error": "Invalid match"}
+        size = payload.get("board_size", BOARD_SIZE)
+        if type(size) is not int or size not in CAPACITY:
+            return 400, {"error": "Choose a 16 or 24 square board."}
+        if ("player_board" in payload or payload.get("mode") == "pvp") and not valid_fleet(
+            payload.get("player_board"), size
+        ):
+            return 400, {"error": "Invalid fleet. Check tile budget and spacing."}
         mode = payload.get("mode", "solo")
         if mode not in ("solo", "pvp"):
             return 400, {"error": "Invalid mode"}
         if mode == "pvp" and payload.get("debug"):
             return 400, {"error": "Debug mode is not available in PvP."}
-        if mode == "pvp" and not side:
+        if mode == "pvp":
             side = "host"
+        if "perks" in payload and not isinstance(payload["perks"], list):
+            return 400, {"error": "Invalid doctrine"}
         state = new_game(
             mode=mode,
             debug=payload.get("debug", False),
             board_size=payload.get("board_size", BOARD_SIZE),
             player_board_input=payload.get("player_board"),
+            perks=payload.get("perks"),
         )
-        return 200, {"game": sanitize_state(state, side)}
+        if not state:
+            return 400, {"error": "Invalid doctrine"}
+        return 200, {"game": sanitize_state(state, side), "seat": state["players"]["host"].get("key")}
 
     if method == "POST" and path.startswith("/api/games/") and path.endswith("/join"):
-        game_id = path.split("/")[-2]
-        state = load_game(game_id)
-        if not state:
-            return 404, {"error": "Game not found"}
+        state = game
         if state["mode"] != "pvp":
             return 400, {"error": "Not a PvP game"}
         if state["players"]["guest"]["joined"]:
             return 400, {"error": "Guest already joined"}
-        try:
-            payload = json.loads(body or "{}")
-        except json.JSONDecodeError:
-            return 400, {"error": "Invalid JSON"}
-        guest_board = payload.get("player_board")
-        if not guest_board:
-            return 400, {"error": "Missing guest board"}
+        payload = data
+        guest_board = payload.get("player_board") if isinstance(payload, dict) else None
+        if not valid_fleet(guest_board, state["board_size"]):
+            return 400, {"error": "Invalid guest fleet. Check tile budget and spacing."}
         state["players"]["guest"]["board"] = guest_board
         state["players"]["guest"]["ships"] = extract_ships(guest_board)
+        guest = state["players"]["guest"]
+        if not valid_perks(payload.get("perks", []), guest["ships"]):
+            return 400, {"error": "Invalid doctrine"}
+        equip(guest, payload.get("perks"))
+        if "perks" in payload:
+            guest["key"] = secrets.token_urlsafe(32)
         state["players"]["guest"]["joined"] = True
         state["guest_ready"] = True
         if state["players"]["host"]["joined"]:
             state["game_started"] = True
             state["status"] = "Host's turn."
-        save_game(game_id, state)
-        return 200, {"game": sanitize_state(state, "guest")}
+        save_game(state["id"], state)
+        return 200, {"game": sanitize_state(state, "guest"), "seat": guest.get("key")}
 
     if method == "POST" and path.startswith("/api/games/") and path.endswith("/access"):
-        game_id = path.split("/")[-2]
-        state = load_game(game_id)
-        if not state:
-            return 404, {"error": "Game not found"}
+        state = game
         if state["mode"] != "pvp":
             return 400, {"error": "Not a PvP game"}
         if not state.get("guest_accessed_at"):
             state["guest_accessed_at"] = time.time()
-            save_game(game_id, state)
+            save_game(state["id"], state)
         return 200, {"game": sanitize_state(state, side)}
 
     if method == "GET" and path.startswith("/api/games/"):
-        game_id = path.split("/")[-1]
-        state = load_game(game_id)
-        if not state:
-            return 404, {"error": "Game not found"}
+        state = game
         return 200, {"game": sanitize_state(state, side)}
 
     if method == "POST" and path.startswith("/api/games/") and path.endswith("/action"):
-        game_id = path.split("/")[-2]
-        state = load_game(game_id)
-        if not state:
-            return 404, {"error": "Game not found"}
-        try:
-            payload = json.loads(body or "{}")
-        except json.JSONDecodeError:
-            return 400, {"error": "Invalid JSON"}
+        state = game
+        payload = data
         state = handle_action(state, payload, side)
         return 200, {"game": sanitize_state(state, side)}
 
     if method == "POST" and path.startswith("/api/games/") and path.endswith("/direction"):
-        game_id = path.split("/")[-2]
-        state = load_game(game_id)
-        if not state:
-            return 404, {"error": "Game not found"}
-        try:
-            payload = json.loads(body or "{}")
-        except json.JSONDecodeError:
-            return 400, {"error": "Invalid JSON"}
+        state = game
+        payload = data
         state = handle_direction(state, payload, side)
         return 200, {"game": sanitize_state(state, side)}
 
@@ -952,10 +1426,10 @@ def main():
         try:
             conn, _ = server.accept()
             with conn:
-                method, path, body = parse_request(conn)
+                method, path, body, seat = parse_request(conn)
                 if method is None:
                     continue
-                status, response = route(method, path, body)
+                status, response = route(method, path, body, seat)
                 send_json(conn, status, response)
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
